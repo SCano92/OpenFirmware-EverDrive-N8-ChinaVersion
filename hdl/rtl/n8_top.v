@@ -105,10 +105,18 @@ module n8_top (
     // número sin juegos), el de la ROM de prueba; en los demás RBF queda apagada.
     wire        vs_doe;
     wire [7:0]  vs_dout;
+    // Multijuego (110.RBF): ROMs de más de 512 KiB de PRG en trozos de 512 KiB. El mapper da en mj_hi el trozo al que
+    // va cada lectura; si no es el cargado, la FPGA vuelve al OS (como la vuelta suave $A5) y el OS carga el trozo.
+    wire        mj_on, mj_rbf;
+    wire [2:0]  mj_hi;
 `ifdef N8_RBF_110
+    assign      mj_rbf = 1'b1;
     wire        vs_on = ({mapper_hi, mapper_os} == 12'd766);
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd228);
 `else
     wire        vs_on = 1'b0;
+    assign      mj_on = 1'b0;
+    assign      mj_rbf = 1'b0;
 `endif
 
     wire [18:10] os_prg_a, os_chr_a;
@@ -124,7 +132,8 @@ module n8_top (
         .prg_a(os_prg_a), .prg_rom_en(os_prg_rom_en), .prg_ram_en(os_prg_ram_en),
         .prg_wr(os_prg_wr), .chr_a(os_chr_a), .chr_en(os_chr_en), .chr_wr(os_chr_wr),
         .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10),
-        .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout)
+        .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout),
+        .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi)
     );
 
     // El número de mapper llega tal cual de la cabecera de la ROM (reg 131). El OS v13 de fábrica cambia el 219
@@ -160,6 +169,18 @@ module n8_top (
         .prg_a(BUS[25:17]), .chr_a(BUS[16:8]), .prg_rom_en(BUS[7]), .prg_ram_en(BUS[6]), \
         .prg_wr(BUS[5]), .chr_en(BUS[4]), .chr_wr(BUS[3]), .ciram_en(BUS[2]), \
         .ciram_a10(BUS[1]), .irq(BUS[0]) );
+
+    // Con la salida prg_hi (110.RBF, multijuego: el trozo de 512 KiB al que va la lectura).
+`define N8_MAPPER_MJ(MOD, INST, BUS, HI) \
+    wire [26:0] BUS; \
+    wire [2:0]  HI; \
+    assign BUS[26] = 1'b0; \
+    MOD INST ( \
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2), \
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(os_mode), .clk(clk), .map_id(mapper_id[7:0]), \
+        .prg_a(BUS[25:17]), .chr_a(BUS[16:8]), .prg_rom_en(BUS[7]), .prg_ram_en(BUS[6]), \
+        .prg_wr(BUS[5]), .chr_en(BUS[4]), .chr_wr(BUS[3]), .ciram_en(BUS[2]), \
+        .ciram_a10(BUS[1]), .irq(BUS[0]), .prg_hi(HI) );
 
     // Con el submapper y chr_raw (VRC2/4).
 `define N8_MAPPER_XSM(MOD, INST, BUS) \
@@ -388,6 +409,14 @@ module n8_top (
     // $5FF6/$5FF7. El OS lo carga para los NSF que declaran el FDS (docs/reproductor-nsf.md).
     `N8_MAPPER_DS(mapper_nsf_fds, m031, bus_031, do_031, doe_031, snd_031)
 `endif
+`ifdef N8_RBF_110
+    // 110.RBF: multijuego (ROMs de más de 512 KiB de PRG por trozos; el 228 = Action 52) y la vuelta suave de la
+    // prueba F0 (mapper 766, con el NROM). El 228 normal (hasta 512 KiB) sigue en el 101.RBF.
+    `N8_MAPPER_MJ(mapper_multi_b, m228mj, bus_228mj, hi_228mj)
+    assign mj_hi = hi_228mj;
+`else
+    assign mj_hi = 3'd0;
+`endif
 `ifdef N8_RBF_254
     // 254.RBF: Famicom Disk System (BIOS del usuario parcheada por el OS; docs/fds-diseno.md)
     `N8_MAPPER_DS(mapper_fds, m254, bus_254, do_254, doe_254, snd_254)   // con el sonido del FDS (snd_fds.v)
@@ -498,6 +527,9 @@ module n8_top (
 `ifdef N8_RBF_109
             8'd31:                             g = bus_031;
 `endif
+`ifdef N8_RBF_110
+            8'd228:                            g = bus_228mj;
+`endif
 `ifdef N8_RBF_254
             8'd254:                            g = bus_254;
 `endif
@@ -551,7 +583,8 @@ module n8_top (
 `endif
             default: ;
         endcase
-        // vuelta suave (110.RBF): las tres lecturas del JMP ($FFFC) que la FPGA pone en lugar de la ROM
+        // vuelta suave y multijuego (110.RBF): las lecturas del JMP ($FFFC) que la FPGA pone en lugar de la ROM y, en el
+        // modo OS, la ventana $5FF8-$5FFF con lo que necesita el OS para cargar el trozo y seguir (n8_os_iface.v)
         if (vs_doe) begin g_dout = vs_dout; g_doe = 8'hFF; end
     end
 

@@ -33,6 +33,7 @@
         .include "os.inc"
 
         .export ovl_localizar, ovl_cargar, id_compilacion, ovl_ok
+        .export mj_inicial, mj_recargar
         .export fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar, eep_aviso, gg_aplicar, gg_pantalla, gg_aviso
         .import opc_bits
         .import abrir_edfc, dir_buscar, arch_abrir, arch_contiguo, arch_lba, arch_tam, fat_error, pt_err
@@ -155,6 +156,11 @@ ovl_rts:
 .endmacro
 
 ; ---- los trampolines
+; Multijuego (mj_ovl.s, en la ranura de las opciones): la carga inicial desde lanzar y la recarga de un trozo al volver.
+mj_inicial:
+        llamar  OVL_OPC, 1
+mj_recargar:
+        llamar  OVL_OPC, 2
 fds_carga:
         llamar  OVL_FDS, 0
 fds_bios:                               ; la BIOS del usuario a la SRAM PRG y su CRC32

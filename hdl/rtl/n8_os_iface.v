@@ -55,8 +55,13 @@ module n8_os_iface (
 
     // vuelta suave al OS (prueba F0 del multijuego, 110.RBF)
     input  wire        vs_on,       // 1 = el juego puede pedir la vuelta (solo el mapper de la prueba)
-    output wire        vs_doe,      // la FPGA conduce el bus de datos de la CPU (lectura de ROM)
-    output wire [7:0]  vs_dout
+    output wire        vs_doe,      // la FPGA conduce el bus de datos de la CPU (lectura de ROM, o la ventana $5FF8)
+    output wire [7:0]  vs_dout,
+
+    // multijuego (110.RBF): ROMs de más de 512 KiB de PRG por trozos de 512 KiB
+    input  wire        mj_rbf,      // 1 = este RBF lleva el multijuego (la ventana $5FF8-$5FFF en el modo OS)
+    input  wire        mj_on,       // 1 = el mapper del juego es uno de los del multijuego
+    input  wire [2:0]  mj_hi        // trozo de 512 KiB al que va la lectura de $8000-$FFFF (lo calcula el mapper)
 );
 
     localparam R_PRG_BANK = 8'd128;
@@ -70,6 +75,7 @@ module n8_os_iface (
     localparam R_VOLUMEN  = 8'd137;
     localparam R_MAPPER_HI = 8'd141;
     localparam R_FILA_ROJA = 8'd142;
+    localparam R_MJ_TROZO  = 8'd144;   // multijuego (110.RBF): trozo de 512 KiB cargado en la SRAM PRG; borra lo pendiente
     localparam R_FILA_INFO = 8'd143;   // fila de tiles del fondo que se sirve desde el banco chr_bank + 1 (color 3)   // fila de tiles del fondo que se sirve desde el banco de los sprites
 
     localparam SHORT_IDLE = 26'd128;          // ciclos de clk sin M2
@@ -131,13 +137,47 @@ module n8_os_iface (
     //        JMP ($FFFC) = $6C $FC $FF, y al acabar la tercera se vuelve al modo OS. La CPU lee el vector de la
     //        PRG-RAM del OS y entra por `reset` con en_juego = 1 (arranque VUELTA).
     // Con NMI o IRQ justo después de la escritura la secuencia no es esa: la ROM de prueba las tiene apagadas.
+    //
+    // Multijuego (110.RBF). El OS carga un trozo de 512 KiB de la PRG (reg 144 = su número) y el mapper dice en mj_hi a
+    // qué trozo va cada lectura de $8000-$FFFF. Si va a otro (mj_falta), esa lectura ya es el $6C del JMP ($FFFC):
+    // la FPGA guarda su dirección (por donde seguía el juego), el trozo pedido y la última escritura en $8000-$FFFF
+    // (la que eligió el banco), y vuelve al OS con lo pendiente marcado. El OS lo lee en $5FF8-$5FFF (modo OS):
+    //   $5FF8 = $4D ('M') si hay un trozo pendiente; si no, $00
+    //   $5FF9 = trozo pedido          $5FFA/$5FFB = dirección de la última escritura (bit 15 = 1)
+    //   $5FFC = su dato               $5FFD/$5FFE = dirección por la que seguía el juego (bit 15 = 1)
+    //   $5FFF = trozo cargado (reg 144)
+    // Carga el trozo, escribe el reg 144 (borra lo pendiente), pasa al juego, repite la escritura y salta a esa dirección.
+    // Con RESET (map_reset) no queda nada pendiente: el OS vuelve a su menú.
     reg [1:0] vs_st;
-    initial vs_st = 2'd0;
+    reg [2:0] mj_trozo, mj_pedido;
+    reg       mj_pend, mj_vuelta;
+    reg [14:0] mj_wa, mj_pc;
+    reg [7:0] mj_wd;
+    initial begin
+        vs_st = 2'd0; mj_trozo = 3'd0; mj_pedido = 3'd0; mj_pend = 1'b0; mj_vuelta = 1'b0;
+        mj_wa = 15'd0; mj_pc = 15'd0; mj_wd = 8'd0;
+    end
     wire vs_win  = vs_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF0);
     wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw;
+    wire mj_falta = mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0) && (mj_hi != mj_trozo);
     wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3);
-    assign vs_doe  = vs_lee;
-    assign vs_dout = (vs_st == 2'd1) ? 8'h6C : (vs_st == 2'd2) ? 8'hFC : 8'hFF;
+    wire mj_ven  = mj_rbf && os_mode && romsel_n && cpu_rw && (cpu_a[14:3] == 12'hBFF);   // $5FF8-$5FFF
+    reg [7:0] mj_dato;
+    always @(*) begin
+        case (cpu_a[2:0])
+            3'd0: mj_dato = mj_pend ? 8'h4D : 8'h00;
+            3'd1: mj_dato = {5'd0, mj_pedido};
+            3'd2: mj_dato = mj_wa[7:0];
+            3'd3: mj_dato = {1'b1, mj_wa[14:8]};
+            3'd4: mj_dato = mj_wd;
+            3'd5: mj_dato = mj_pc[7:0];
+            3'd6: mj_dato = {1'b1, mj_pc[14:8]};
+            default: mj_dato = {5'd0, mj_trozo};
+        endcase
+    end
+    assign vs_doe  = vs_lee || mj_falta || mj_ven;
+    assign vs_dout = mj_ven ? mj_dato :
+                     (mj_falta || vs_st == 2'd1) ? 8'h6C : (vs_st == 2'd2) ? 8'hFC : 8'hFF;
 
     always @(negedge m2) begin
         m2_toggle <= ~m2_toggle;
@@ -149,8 +189,29 @@ module n8_os_iface (
             vs_st <= 2'd0;
         else if (vs_win && cpu_d == 8'hA5)
             vs_st <= 2'd1;
+        else if (mj_falta)
+            vs_st <= 2'd2;                                  // el $6C ya se ha servido en esta lectura
         else if (vs_lee)
             vs_st <= vs_st + 2'd1;
+
+        if (mj_on && !os_mode && !romsel_n && wr) begin     // la última escritura en $8000-$FFFF del juego
+            mj_wa <= cpu_a;
+            mj_wd <= cpu_d;
+        end
+        if (map_reset) begin
+            mj_pend   <= 1'b0;
+            mj_vuelta <= 1'b0;
+        end else if (mj_falta) begin
+            mj_pc     <= cpu_a;
+            mj_pedido <= mj_hi;
+            mj_vuelta <= 1'b1;
+        end else if (vs_ret) begin
+            mj_pend   <= mj_vuelta;
+            mj_vuelta <= 1'b0;
+        end else if (reg_win && wr && cpu_a[1:0] == 2'd1 && os_mode && reg_sel == R_MJ_TROZO) begin
+            mj_trozo  <= cpu_d[2:0];
+            mj_pend   <= 1'b0;
+        end
 
         if (map_reset || vs_ret) begin
             mapper_id <= 8'hFF;

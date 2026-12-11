@@ -33,7 +33,7 @@
         .exportzp antes, nuevos, fila_sub, filas_pend, sel_ant
         .import txt_src, txt_ptr, idioma_arranque, ovl_localizar, ovl_cargar
         .exportzp ptr, dst, src, botones, nmis, mando_on, w16
-        .import banco
+        .import banco, mj_recargar
         .import tipo_arranque, arranques, resets, vueltas
         .import sd_iniciar, sd_error, sd_r1, sd_sdhc
         .import fat_montar, dir_abrir_raiz, dir_abrir_c, dir_siguiente, dir_guardar, dir_restaurar, ent_clus
@@ -158,6 +158,16 @@ RUTA_TAM = 1 + 4 * PROF + PROF + PROF + NOM * PROF      ; ruta_n ... ruta_nom, s
 .endmacro
 
 principal:
+        lda     $5FF8                   ; multijuego (110.RBF): ¿vuelta para cargar otro trozo? (si no, bus abierto: $5F)
+        cmp     #$4D
+        bne     @no_mj
+        jsr     sd_iniciar
+        bcs     @no_mj
+        jsr     fat_montar
+        bcs     @no_mj
+        jsr     ovl_localizar
+        jsr     mj_recargar             ; carga el trozo y vuelve al juego; solo vuelve aquí si algo falla
+@no_mj:
         lda     #$FF
         sta     dir_min
         jsr     opc_cargar              ; el volumen guardado (también para el modo banco)

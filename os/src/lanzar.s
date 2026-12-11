@@ -22,6 +22,9 @@
         .include "os.inc"
 
         .export l_sin_partida, r_ini, l_ent
+        .export bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8
+        .exportzp lz_dst := dst, lz_bloques := bloques
+        .import mj_inicial
         .export lanzar, l_error, l_rbf, nombre_rbf, leer_cabecera, l_prg16, l_chr8, l_cfg, abrir_edfc
         .exportzp l_mapper, l_n20
         .import dir_abrir_raiz, dir_abrir, dir_buscar
@@ -70,6 +73,7 @@ l_prg16:    .res 1
 l_chr8:     .res 1
 l_cfg:      .res 1
 l_trainer:  .res 1
+l_grande:   .res 1              ; 1 = PRG de más de 512 KiB: multijuego (110.RBF, mj_ovl.s); solo el mapper 228
 l_fds:      .res 1              ; 1 = se lanza un disco FDS (fds_ovl.s)
 l_ent:      .res 5              ; sector e índice de la entrada de la ROM en su carpeta
 r_ini:      .res 4              ; primer clúster de la ROM
@@ -221,7 +225,10 @@ lanzar:
         lda     #110
         bne     @t
 @s256:  lda     sector+256,x
-@t:     sta     l_rbf
+@t:     ldx     l_grande                ; multijuego: el 110.RBF (no está en MAPROUT)
+        beq     :+
+        lda     #110
+:       sta     l_rbf
         cmp     #$FF
         bne     @nsf
 @sinmap:
@@ -334,7 +341,13 @@ lanzar:
         bcc     :+
         jmp     falla                   ; A = L_*
 :       jmp     @copiado
-@ines:  copia4  arch_ini, r_ini
+@ines:  lda     l_grande
+        beq     @ines1
+        jsr     mj_inicial              ; multijuego: la CHR y el trozo 0 de la PRG (mj_ovl.s)
+        bcc     :+
+        jmp     falla
+:       jmp     @copiado
+@ines1: copia4  arch_ini, r_ini
         lda     #0
         sta     prg_rest
         sta     prg_rest+1
@@ -577,6 +590,7 @@ tam_partida:
 leer_cabecera:
         lda     #0
         sta     l_n20
+        sta     l_grande
         ldx     #3
 @firma: lda     sector,x
         cmp     firma_ines,x
@@ -590,8 +604,9 @@ leer_cabecera:
         sta     l_prg16
         beq     @tam
         cmp     #33
-        bcs     @tam
-        lda     sector+5
+        bcc     :+
+        inc     l_grande                ; más de 512 KiB: solo vale para el multijuego (abajo)
+:       lda     sector+5
         sta     l_chr8
         cmp     #65
         bcc     @cab
@@ -639,7 +654,19 @@ leer_cabecera:
         and     #$F0
         ora     l_mapper
         sta     l_mapper
-@ya:    clc
+@ya:    lda     l_grande                ; multijuego: mapper 228 (8 bits, sin «trainer»)
+        beq     @vale
+        lda     l_n20
+        and     #$0F
+        ora     l_trainer
+        bne     @tam2
+        lda     l_mapper
+        cmp     #228
+        bne     @tam2
+@vale:  clc
+        rts
+@tam2:  lda     #L_TAM
+        sec
         rts
 
 ; Abre EDFC desde la raíz. Acarreo = 1 si no está.

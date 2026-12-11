@@ -1,5 +1,8 @@
 # Prueba F0 del multijuego: vuelta suave al OS
 
+**Resultado en la consola (2026-12-11): bien.** Con A y con B vuelve el menú del OS con la lista de archivos y luego un
+juego normal arranca. El multijuego (F1) usa esta vuelta: [docs/multijuego.md](../../../docs/multijuego.md).
+
 Objetivo del multijuego (Action 52 y otros de más de 512 KiB de PRG): que arranque el menú original y que, al elegir
 un juego de otro chip, el OS cargue ese trozo desde la SD. Para eso el RBF tiene que poder **devolver el control al
 OS sin que se pulse RESET** (M2 sigue en marcha) y el OS, al volver, tiene que poder **leer la SD**. Esta prueba lo
