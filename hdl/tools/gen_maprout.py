@@ -24,7 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 # RBF que no van en MAPROUT: los elige el OS (107, 108 y 109: el reproductor NSF, con su mapper 31; el 108 con el VRC7
 # y el 109 con el FDS; los juegos del mapper 31 siguen en el RBF de siempre).
-SOLO_OS = {107, 108, 109}
+SOLO_OS = {107, 108, 109, 110}
 
 
 def routing(text):

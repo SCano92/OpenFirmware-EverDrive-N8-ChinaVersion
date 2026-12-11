@@ -216,7 +216,11 @@ lanzar:
         bcs     @p2
         lda     sector,x                ; (acarreo = 0: salta siempre)
         bcc     @t
-@p2:    lda     sector+256,x
+@p2:    cpx     #$FE                    ; 766: la ROM de la prueba F0 del multijuego (vuelta suave) va al 110.RBF,
+        bne     @s256                   ; que no está en MAPROUT
+        lda     #110
+        bne     @t
+@s256:  lda     sector+256,x
 @t:     sta     l_rbf
         cmp     #$FF
         bne     @nsf

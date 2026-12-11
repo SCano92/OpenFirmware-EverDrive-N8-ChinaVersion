@@ -51,7 +51,12 @@ module n8_os_iface (
     output wire        chr_en,
     output wire        chr_wr,
     output wire        ciram_en,
-    output wire        ciram_a10
+    output wire        ciram_a10,
+
+    // vuelta suave al OS (prueba F0 del multijuego, 110.RBF)
+    input  wire        vs_on,       // 1 = el juego puede pedir la vuelta (solo el mapper de la prueba)
+    output wire        vs_doe,      // la FPGA conduce el bus de datos de la CPU (lectura de ROM)
+    output wire [7:0]  vs_dout
 );
 
     localparam R_PRG_BANK = 8'd128;
@@ -117,13 +122,37 @@ module n8_os_iface (
     wire reg_win = romsel_n && (cpu_a[14:9] == 6'b100010);   // $4400-$45FF
     wire wr      = !cpu_rw;
 
+    // ---------------------------------------------------------------- vuelta suave (110.RBF)
+    // El juego escribe en $5FF0 y vuelve al OS sin pulsar RESET (lo mismo que hace map_reset, sin parar M2):
+    //   $5A: vuelta inmediata al acabar la escritura. El código que escribe tiene que estar en la RAM de la CPU y
+    //        hacer él mismo JMP ($FFFC): el vector ya sale de la PRG-RAM del OS.
+    //   $A5: vuelta con salto. La escritura puede estar en la ROM del juego: las tres lecturas siguientes de
+    //        $8000-$FFFF (el opcode y los dos bytes que la CPU busca después) las contesta la FPGA con
+    //        JMP ($FFFC) = $6C $FC $FF, y al acabar la tercera se vuelve al modo OS. La CPU lee el vector de la
+    //        PRG-RAM del OS y entra por `reset` con en_juego = 1 (arranque VUELTA).
+    // Con NMI o IRQ justo después de la escritura la secuencia no es esa: la ROM de prueba las tiene apagadas.
+    reg [1:0] vs_st;
+    initial vs_st = 2'd0;
+    wire vs_win  = vs_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF0);
+    wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw;
+    wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3);
+    assign vs_doe  = vs_lee;
+    assign vs_dout = (vs_st == 2'd1) ? 8'h6C : (vs_st == 2'd2) ? 8'hFC : 8'hFF;
+
     always @(negedge m2) begin
         m2_toggle <= ~m2_toggle;
 
         if (reg_win && wr && cpu_a[1:0] == 2'd0)
             reg_sel <= cpu_d;
 
-        if (map_reset) begin
+        if (map_reset || vs_ret)
+            vs_st <= 2'd0;
+        else if (vs_win && cpu_d == 8'hA5)
+            vs_st <= 2'd1;
+        else if (vs_lee)
+            vs_st <= vs_st + 2'd1;
+
+        if (map_reset || vs_ret) begin
             mapper_id <= 8'hFF;
             mapper_hi <= 4'd0;
             submapper <= 4'd0;

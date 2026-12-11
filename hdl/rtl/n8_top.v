@@ -23,6 +23,7 @@
 `ifndef N8_RBF_107
 `ifndef N8_RBF_108
 `ifndef N8_RBF_109
+`ifndef N8_RBF_110
 `define N8_RBF_100
 `define N8_RBF_101
 `define N8_RBF_102
@@ -31,6 +32,7 @@
 `define N8_RBF_105
 `define N8_RBF_106
 `define N8_RBF_254
+`endif
 `endif
 `endif
 `endif
@@ -99,6 +101,16 @@ module n8_top (
     wire [3:0]  vol_paso;
     wire        os_mode, m2_ok, mem_off, map_reset;
 
+    // Vuelta suave al OS (110.RBF, prueba F0 del multijuego): ver n8_os_iface.v. Solo con el mapper 766 (NES 2.0,
+    // número sin juegos), el de la ROM de prueba; en los demás RBF queda apagada.
+    wire        vs_doe;
+    wire [7:0]  vs_dout;
+`ifdef N8_RBF_110
+    wire        vs_on = ({mapper_hi, mapper_os} == 12'd766);
+`else
+    wire        vs_on = 1'b0;
+`endif
+
     wire [18:10] os_prg_a, os_chr_a;
     wire        os_prg_rom_en, os_prg_ram_en, os_prg_wr;
     wire        os_chr_en, os_chr_wr, os_ciram_en, os_ciram_a10;
@@ -111,7 +123,8 @@ module n8_top (
         .m2_ok(m2_ok), .mem_off(mem_off), .map_reset(map_reset),
         .prg_a(os_prg_a), .prg_rom_en(os_prg_rom_en), .prg_ram_en(os_prg_ram_en),
         .prg_wr(os_prg_wr), .chr_a(os_chr_a), .chr_en(os_chr_en), .chr_wr(os_chr_wr),
-        .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10)
+        .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10),
+        .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout)
     );
 
     // El número de mapper llega tal cual de la cabecera de la ROM (reg 131). El OS v13 de fábrica cambia el 219
@@ -538,6 +551,8 @@ module n8_top (
 `endif
             default: ;
         endcase
+        // vuelta suave (110.RBF): las tres lecturas del JMP ($FFFC) que la FPGA pone en lugar de la ROM
+        if (vs_doe) begin g_dout = vs_dout; g_doe = 8'hFF; end
     end
 
     wire [18:10] g_prg_a = g[25:17];
