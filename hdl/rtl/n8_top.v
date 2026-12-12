@@ -24,6 +24,7 @@
 `ifndef N8_RBF_108
 `ifndef N8_RBF_109
 `ifndef N8_RBF_110
+`ifndef N8_RBF_111
 `define N8_RBF_100
 `define N8_RBF_101
 `define N8_RBF_102
@@ -32,6 +33,7 @@
 `define N8_RBF_105
 `define N8_RBF_106
 `define N8_RBF_254
+`endif
 `endif
 `endif
 `endif
@@ -107,13 +109,22 @@ module n8_top (
     wire [7:0]  vs_dout;
     // Multijuego (110.RBF): ROMs de más de 512 KiB de PRG en trozos de 512 KiB. El mapper da en mj_hi el trozo al que
     // va cada lectura; si no es el cargado, la FPGA vuelve al OS (como la vuelta suave $A5) y el OS carga el trozo.
-    wire        mj_on, mj_rbf;
-    wire [2:0]  mj_hi;
+    // 111.RBF: lo mismo para el COOLBOY (NES 2.0 268, hasta 32 MiB de PRG): trozos de 6 bits y la petición desde la
+    // RAM del lanzador (mj_ext, mj_hi8000); los registros del mapper se mantienen en el modo OS (solo los borra RESET).
+    wire        mj_on, mj_rbf, mj_ext;
+    wire [5:0]  mj_hi, mj_hi8000;
 `ifdef N8_RBF_110
     assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b0;
     wire        vs_on = ({mapper_hi, mapper_os} == 12'd766);
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd228);
+`elsif N8_RBF_111
+    assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b1;
+    wire        vs_on = 1'b0;
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd268);
 `else
+    assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
     assign      mj_on = 1'b0;
     assign      mj_rbf = 1'b0;
@@ -133,7 +144,7 @@ module n8_top (
         .prg_wr(os_prg_wr), .chr_a(os_chr_a), .chr_en(os_chr_en), .chr_wr(os_chr_wr),
         .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10),
         .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout),
-        .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi)
+        .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi), .mj_ext(mj_ext), .mj_hi8000(mj_hi8000)
     );
 
     // El número de mapper llega tal cual de la cabecera de la ROM (reg 131). El OS v13 de fábrica cambia el 219
@@ -413,9 +424,27 @@ module n8_top (
     // 110.RBF: multijuego (ROMs de más de 512 KiB de PRG por trozos; el 228 = Action 52) y la vuelta suave de la
     // prueba F0 (mapper 766, con el NROM). El 228 normal (hasta 512 KiB) sigue en el 101.RBF.
     `N8_MAPPER_MJ(mapper_multi_b, m228mj, bus_228mj, hi_228mj)
-    assign mj_hi = hi_228mj;
+    assign mj_hi = {3'd0, hi_228mj};
+    assign mj_hi8000 = 6'd0;
+`elsif N8_RBF_111
+    // 111.RBF: multijuego COOLBOY (NES 2.0 268 de más de 512 KiB; el 268 normal sigue en el 104.RBF). Los registros
+    // solo vuelven a cero con RESET (map_reset) y se congelan en el modo OS (docs/multijuego.md).
+    wire [26:0] bus_268mj;
+    wire [5:0]  hi_268mj, hi8000_268mj;
+    assign bus_268mj[26] = 1'b0;
+    mapper_coolboy #(.MJ(1)) m268mj (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk), .map_id(mapper_id[7:0]),
+        .submapper(submapper),
+        .prg_a(bus_268mj[25:17]), .chr_a(bus_268mj[16:8]), .prg_rom_en(bus_268mj[7]), .prg_ram_en(bus_268mj[6]),
+        .prg_wr(bus_268mj[5]), .chr_en(bus_268mj[4]), .chr_wr(bus_268mj[3]), .ciram_en(bus_268mj[2]),
+        .ciram_a10(bus_268mj[1]), .irq(bus_268mj[0]),
+        .congelar(os_mode), .prg_hi(hi_268mj), .prg_hi8000(hi8000_268mj) );
+    assign mj_hi = hi_268mj;
+    assign mj_hi8000 = hi8000_268mj;
 `else
-    assign mj_hi = 3'd0;
+    assign mj_hi = 6'd0;
+    assign mj_hi8000 = 6'd0;
 `endif
 `ifdef N8_RBF_254
     // 254.RBF: Famicom Disk System (BIOS del usuario parcheada por el OS; docs/fds-diseno.md)
@@ -529,6 +558,9 @@ module n8_top (
 `endif
 `ifdef N8_RBF_110
             8'd228:                            g = bus_228mj;
+`endif
+`ifdef N8_RBF_111
+            12'd268:                           g = bus_268mj;
 `endif
 `ifdef N8_RBF_254
             8'd254:                            g = bus_254;

@@ -64,7 +64,9 @@ module n8_os_iface (
     // multijuego (110.RBF): ROMs de más de 512 KiB de PRG por trozos de 512 KiB
     input  wire        mj_rbf,      // 1 = este RBF lleva el multijuego (la ventana $5FF8-$5FFF en el modo OS)
     input  wire        mj_on,       // 1 = el mapper del juego es uno de los del multijuego
-    input  wire [2:0]  mj_hi        // trozo de 512 KiB al que va la lectura de $8000-$FFFF (lo calcula el mapper)
+    input  wire [5:0]  mj_hi,       // trozo de 512 KiB al que va la lectura de $8000-$FFFF (lo calcula el mapper)
+    input  wire        mj_ext,      // 111.RBF: el juego puede pedir un trozo desde la RAM ($5FF1-$5FF3)
+    input  wire [5:0]  mj_hi8000    // 111.RBF: trozo de $8000 con los registros del momento (el de la petición)
 );
 
     localparam R_PRG_BANK = 8'd128;
@@ -168,31 +170,39 @@ module n8_os_iface (
     //   $5FFF = trozo cargado (reg 144)
     // Carga el trozo, escribe el reg 144 (borra lo pendiente), pasa al juego, repite la escritura y salta a esa dirección.
     // Con RESET (map_reset) no queda nada pendiente: el OS vuelve a su menú.
+    //
+    // 111.RBF (COOLBOY, mj_ext): trozos de 6 bits y la petición desde la RAM. Un lanzador que copia datos de la ROM
+    // desde la RAM (las lecturas de datos no pueden volver al OS) pide antes el trozo de $8000: escribe en $5FF2/$5FF3
+    // la dirección por la que seguir (en la RAM) y luego cualquier valor en $5FF1. La FPGA pasa al modo OS en esa misma
+    // escritura (el lanzador sigue con JMP ($FFFC), que ya lee el vector del OS) con el trozo de $8000 pedido. En la
+    // ventana, $5FF9 bit 7 = 1 (petición desde la RAM) y $5FFD/$5FFE = esa dirección tal cual (bit 15 = 0).
     reg [1:0] vs_st;
-    reg [2:0] mj_trozo, mj_pedido;
-    reg       mj_pend, mj_vuelta;
+    reg [5:0] mj_trozo, mj_pedido;
+    reg       mj_pend, mj_vuelta, mj_pet;
     reg [14:0] mj_wa, mj_pc;
     reg [7:0] mj_wd;
     initial begin
-        vs_st = 2'd0; mj_trozo = 3'd0; mj_pedido = 3'd0; mj_pend = 1'b0; mj_vuelta = 1'b0;
+        vs_st = 2'd0; mj_trozo = 6'd0; mj_pedido = 6'd0; mj_pend = 1'b0; mj_vuelta = 1'b0; mj_pet = 1'b0;
         mj_wa = 15'd0; mj_pc = 15'd0; mj_wd = 8'd0;
     end
     wire vs_win  = vs_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF0);
     wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw;
     wire mj_falta = mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0) && (mj_hi != mj_trozo);
-    wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3);
+    wire mj_pide = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF1);
+    wire mj_dir  = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a[14:1] == 14'h2FF9);   // $5FF2/$5FF3
+    wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3) || mj_pide;
     wire mj_ven  = mj_rbf && os_mode && romsel_n && cpu_rw && (cpu_a[14:3] == 12'hBFF);   // $5FF8-$5FFF
     reg [7:0] mj_dato;
     always @(*) begin
         case (cpu_a[2:0])
             3'd0: mj_dato = mj_pend ? 8'h4D : 8'h00;
-            3'd1: mj_dato = {5'd0, mj_pedido};
+            3'd1: mj_dato = {mj_pet, 1'b0, mj_pedido};
             3'd2: mj_dato = mj_wa[7:0];
             3'd3: mj_dato = {1'b1, mj_wa[14:8]};
             3'd4: mj_dato = mj_wd;
             3'd5: mj_dato = mj_pc[7:0];
-            3'd6: mj_dato = {1'b1, mj_pc[14:8]};
-            default: mj_dato = {5'd0, mj_trozo};
+            3'd6: mj_dato = {!mj_pet, mj_pc[14:8]};
+            default: mj_dato = {2'd0, mj_trozo};
         endcase
     end
     assign vs_doe  = vs_lee || mj_falta || mj_ven;
@@ -218,18 +228,29 @@ module n8_os_iface (
             mj_wa <= cpu_a;
             mj_wd <= cpu_d;
         end
+        if (mj_dir) begin                                   // 111: dirección de vuelta de la petición desde la RAM
+            if (cpu_a[0]) mj_pc[14:8] <= cpu_d[6:0];
+            else          mj_pc[7:0]  <= cpu_d;
+        end
         if (map_reset) begin
             mj_pend   <= 1'b0;
             mj_vuelta <= 1'b0;
+            mj_pet    <= 1'b0;
         end else if (mj_falta) begin
             mj_pc     <= cpu_a;
             mj_pedido <= mj_hi;
             mj_vuelta <= 1'b1;
+            mj_pet    <= 1'b0;
+        end else if (mj_pide) begin                         // 111: petición desde la RAM, vuelta al OS ya
+            mj_pedido <= mj_hi8000;
+            mj_pend   <= 1'b1;
+            mj_vuelta <= 1'b0;
+            mj_pet    <= 1'b1;
         end else if (vs_ret) begin
             mj_pend   <= mj_vuelta;
             mj_vuelta <= 1'b0;
         end else if (reg_win && wr && cpu_a[1:0] == 2'd1 && os_mode && reg_sel == R_MJ_TROZO) begin
-            mj_trozo  <= cpu_d[2:0];
+            mj_trozo  <= cpu_d[5:0];
             mj_pend   <= 1'b0;
         end
 
