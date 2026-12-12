@@ -7,8 +7,10 @@ all: $(B)/OS.BIN $(B)/fds_parche.bin $(B)/LANG.BIN $(B)/NSFPLAY.BIN
 
 # La versión del título (y de «Acerca de») sale de git cada vez: última etiqueta + commits desde ella (version.py). Solo
 # se reescribe si cambia, así que no recompila de más.
+# BETA=1: «(BETA TEST)» encima del título (versiones privadas de prueba). Para una PR: make BETA=0.
+BETA ?= 1
 $(B)/version.inc: FORCE | $(B)
-	python3 -I herramientas/version.py $@
+	N8_BETA=$(BETA) python3 -I herramientas/version.py $@
 
 # La fuente: 224 glifos de $20-$FF (1792 bytes). La ROM del OS lleva los de $20-$7F (fuente_asc.glf, 768 bytes) y la
 # ranura de overlay 2 (EEPROM) los de $80-$FF (fuente_alta.glf, 1024 bytes); nsfplay.s usa el entero.

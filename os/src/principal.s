@@ -2537,6 +2537,9 @@ FILA_MANDO = NT + 27 * 32 + 1
 
 textos:
         texto   FILA_TIT,           {"OpenFirmware N8 v", VERSION_OS}
+.if BETA_OS
+        texto   FILA_TIT - 32,      "(BETA TEST)"   ; versión privada de pruebas (make BETA=1)
+.endif
         .byte   $FF
 
 t_sd:       .byte "SD: ", 0

@@ -909,6 +909,9 @@ regs_acd:
         .byte   $FF
 fijos_acd:
         texto   NT + 6 * 32 + 1,        {"OpenFirmware N8 v", VERSION_OS}
+.if BETA_OS
+        texto   NT + 5 * 32 + 1,        "(BETA TEST)"   ; versión privada de pruebas (make BETA=1)
+.endif
         texto   NT + 11 * 32 + 2,       "Luisk Aycardi"
         texto   NT + 15 * 32 + 2,       "github.com/LuiskAycardi/"
         texto   NT + 16 * 32 + 2,       "OpenFirmware-EverDrive-N8-"

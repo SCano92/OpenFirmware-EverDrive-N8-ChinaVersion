@@ -84,6 +84,7 @@ cursor ▶: el rojo lo hace la FPGA con el registro 142, ver «La fuente»).
 
 | Fila | Diagnóstico oculto (de fábrica) | Diagnóstico a la vista |
 |---|---|---|
+| 1 | `(BETA TEST)` en las versiones privadas de prueba (`make BETA=1`, lo de por defecto; para una PR, `make BETA=0`) | igual |
 | 2 | título `OpenFirmware N8 v0.6.6.5` (versión generada desde git, ver debajo de la tabla) | igual |
 | 3 | vacía | `Boot:` / `Inicio:` / `Início:` tipo del último arranque (`power-on`, `reset` o `back from game`, en el idioma activo) y, en las columnas 25-30, los contadores desde el último encendido (arranques, resets y vueltas, 2 cifras hexadecimales cada uno, seguidas) |
 | 4 | carpeta actual («Root»/«Raíz»/«Raiz» o su nombre) y, a la derecha, página/páginas | igual |

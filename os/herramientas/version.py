@@ -7,7 +7,10 @@ La versión sale de la última etiqueta v<x.y.z>[-algo] y del número de compila
   - con cambios sin confirmar:             0.6.6.4*
 Sin git (o sin etiquetas) sale «0.0.0». El archivo solo se reescribe si cambia, para que make no recompile de más.
 Cabe en el título: «OpenFirmware N8 v» + 13 letras como mucho = 30 columnas.
+Con N8_BETA=1 (make BETA=1, lo de por defecto en las ramas de pruebas) define BETA_OS 1: el menú y «Acerca de» llevan
+«(BETA TEST)» encima del título. Una versión que va a una PR se compila con BETA=0.
 """
+import os
 import pathlib
 import re
 import subprocess
@@ -35,11 +38,13 @@ def version():
 def main():
     salida = pathlib.Path(sys.argv[1])
     v = version()
+    beta = os.environ.get('N8_BETA', '0') == '1'
     texto = ('; version.inc — generado por herramientas/version.py desde git (no editar).\n'
-             f'.define VERSION_OS "{v}"\n')
+             f'.define VERSION_OS "{v}"\n'
+             f'BETA_OS = {1 if beta else 0}\n')
     if not salida.exists() or salida.read_text() != texto:
         salida.write_text(texto)
-    print(f'versión del OS: {v}')
+    print(f'versión del OS: {v}' + (' (BETA TEST)' if beta else ''))
 
 
 if __name__ == '__main__':
