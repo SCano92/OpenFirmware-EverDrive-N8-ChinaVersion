@@ -22,7 +22,7 @@
         .include "os.inc"
 
         .export l_sin_partida, r_ini, l_ent
-        .export bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8
+        .export bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, l_prg_hi, l_grande
         .exportzp lz_dst := dst, lz_bloques := bloques
         .import mj_inicial
         .export lanzar, l_error, l_rbf, nombre_rbf, leer_cabecera, l_prg16, l_chr8, l_cfg, abrir_edfc
@@ -74,7 +74,8 @@ l_prg16:    .res 1
 l_chr8:     .res 1
 l_cfg:      .res 1
 l_trainer:  .res 1
-l_grande:   .res 1              ; 1 = PRG de más de 512 KiB: multijuego (110.RBF, mj_ovl.s); solo el mapper 228
+l_grande:   .res 1              ; PRG de más de 512 KiB: el RBF del multijuego (mj_ovl.s): 110 (mapper 228) o 111 (268); si no, 0
+l_prg_hi:   .res 1              ; NES 2.0: bits 11-8 del número de bancos de 16 KiB de PRG (byte 9, nibble bajo; solo multijuego)
 l_fds:      .res 1              ; 1 = se lanza un disco FDS (fds_ovl.s)
 l_ent:      .res 5              ; sector e índice de la entrada de la ROM en su carpeta
 r_ini:      .res 4              ; primer clúster de la ROM
@@ -232,9 +233,9 @@ lanzar:
         lda     #110
         bne     @t
 @s256:  lda     sector+256,x
-@t:     ldx     l_grande                ; multijuego: el 110.RBF (no está en MAPROUT)
+@t:     ldx     l_grande                ; multijuego: el 110.RBF o el 111.RBF (no están en MAPROUT)
         beq     :+
-        lda     #110
+        txa
 :       sta     l_rbf
         cmp     #$FF
         bne     @nsf
@@ -617,6 +618,7 @@ leer_cabecera:
         lda     #0
         sta     l_n20
         sta     l_grande
+        sta     l_prg_hi
         ldx     #3
 @firma: lda     sector,x
         cmp     firma_ines,x
@@ -628,7 +630,6 @@ leer_cabecera:
         bpl     @firma
         lda     sector+4
         sta     l_prg16
-        beq     @tam
         cmp     #33
         bcc     :+
         inc     l_grande                ; más de 512 KiB: solo vale para el multijuego (abajo)
@@ -661,11 +662,12 @@ leer_cabecera:
         and     #$0C
         cmp     #$08
         bne     @ines
-        lda     sector+9
+        lda     sector+9            ; tamaños de más de 8 bits: solo la PRG (hasta 4095 bancos), y solo para el multijuego
         beq     @n20
-        lda     #L_TAM
-        sec
-        rts
+        cmp     #$10
+        bcs     @tam2
+        sta     l_prg_hi
+        inc     l_grande
 @n20:   lda     sector+8
         sta     l_n20
         jmp     @alto
@@ -680,15 +682,29 @@ leer_cabecera:
         and     #$F0
         ora     l_mapper
         sta     l_mapper
-@ya:    lda     l_grande                ; multijuego: mapper 228 (8 bits, sin «trainer»)
+@ya:    lda     l_prg16
+        ora     l_prg_hi
+        beq     @tam2
+        lda     l_grande                ; multijuego: el 228 (iNES) con el 110.RBF o el 268 (NES 2.0) con el 111.RBF; sin «trainer»
         beq     @vale
-        lda     l_n20
-        and     #$0F
-        ora     l_trainer
-        bne     @tam2
+        ldx     #110
         lda     l_mapper
         cmp     #228
+        beq     @g8
+        ldx     #111
+        cmp     #12
         bne     @tam2
+        lda     l_n20
+        and     #$0F
+        cmp     #1                      ; 268 = $10C
+        bne     @tam2
+        beq     @g
+@g8:    lda     l_n20
+        and     #$0F
+        bne     @tam2
+@g:     lda     l_trainer
+        bne     @tam2
+        stx     l_grande
 @vale:  clc
         rts
 @tam2:  lda     #L_TAM

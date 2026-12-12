@@ -1,4 +1,6 @@
-; mj_ovl.s — multijuego: ROMs de más de 512 KiB de PRG (Action 52, mapper 228) con el 110.RBF, por trozos de 512 KiB.
+; mj_ovl.s — multijuego: ROMs de más de 512 KiB de PRG por trozos de 512 KiB: el mapper 228 (Action 52) con el 110.RBF
+; y el COOLBOY (NES 2.0 268, hasta 32 MiB; Pocket Games 150 in 1 convertido con tools/multijuego/unif_a_nes.py) con el
+; 111.RBF.
 ; GPL-3.0-or-later, código propio. Ver docs/multijuego.md y hdl/rtl/n8_os_iface.v («multijuego»).
 ;
 ; Va en la ranura del overlay 1 (OPCOVL, tras las opciones): entradas 1 (mj_inicial) y 2 (mj_recargar) de su tabla.
@@ -8,9 +10,13 @@
 ; l_prg16 = 32 (el reg 132 tapa 512 KiB). Acarreo = 1 y A = L_SD si falla.
 ;
 ; mj_recargar (desde principal, al volver de un juego con un trozo pendiente; la tarjeta y la FAT ya montadas): lee
-; la ventana $5FF8-$5FFF de la FPGA, copia el trozo pedido a la SRAM PRG, escribe el reg 144 y vuelve al juego: reg 131 =
-; 228, la escritura que eligió el banco otra vez y salto a donde seguía. Solo vuelve si algo falla (y entonces el OS
-; enseña su menú como en cualquier vuelta).
+; la ventana $5FF8-$5FFF de la FPGA, copia el trozo pedido a la SRAM PRG, escribe el reg 144 y vuelve al juego: reg 141 y
+; reg 131 (el mapper del juego), en el 228 la escritura que eligió el banco otra vez (el 268 conserva sus registros en la
+; FPGA), y salto a donde seguía (en la ROM, o en la RAM si el juego pidió el trozo desde ella: bit 7 de $5FF9) con la
+; RAM de la CPU, A, X, Y, P y S como estaban (arranque.s guarda la RAM en el banco 9 de la PRG-RAM y los registros en
+; e_*). Lo último corre desde la zona de trabajo (TRAB, $D500: no usa la RAM ni la pila, que se están devolviendo) y
+; un trozo de 31 bytes en la pila del juego, por debajo de S (lo que hay ahí ya no lo usa el juego). Solo vuelve si algo
+; falla (y entonces el OS enseña su menú como en cualquier vuelta).
 ;
 ; El trozo k empieza en el byte 16 + k x 512 KiB del archivo (sector k x 1024, tras los 16 de la cabecera) y la CHR en
 ; el 16 + PRG (sector PRG / 512): se busca el sector recorriendo los tramos de clústeres y se copia con `bloque` de
@@ -21,8 +27,9 @@
 
         .export mjo_inicial, mjo_recargar
         .export mj_ok
-        .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini
-        .importzp lz_dst, lz_bloques
+        .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
+        .import e_a, e_x, e_y, e_s, e_p
+        .importzp lz_dst, lz_bloques, l_mapper, l_n20
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp, arch_ini
         .import sd_multi_ini, sd_parar, sd_base, en_juego
         .importzp sd_lba
@@ -31,14 +38,21 @@ REG_PRG   = 128
 REG_TROZO = 144                 ; FPGA (110.RBF): trozo de 512 KiB cargado; borra lo pendiente
 VENTANA   = $4800
 MJ_VEN    = $5FF8               ; FPGA (110.RBF), modo OS: lo pendiente (n8_os_iface.v)
-MJ_MAPPER = 228
-STUB      = $0200               ; el salto al juego corre en la RAM (RAMCOD: las rutinas de lanzar ya no hacen falta)
+REG_MAPPER    = 131
+REG_MAPPER_HI = 141
+REG_RAM_BANCO = 129
+T_RUT     = $D500               ; zona de trabajo (TRAB; el menú la rehace al entrar en la carpeta): la rutina final,
+T_STUB    = $D580               ; el trozo que va a la pila del juego,
+T_DEST    = $D5A0               ; su sitio (S - ST_LEN, en la página $0100)
+T_VEC     = $D5A2               ; y su dirección
 
         .segment "ESTADO"
 mj_ok:      .res 1              ; 1 = lo de abajo es del último multijuego lanzado
 mj_ini:     .res 4              ; primer clúster de la ROM
-mj_prg16:   .res 1              ; PRG de la cabecera, en bancos de 16 KiB
-mj_chr8:    .res 1              ; CHR, en bancos de 8 KiB
+mj_prg16:   .res 2              ; PRG de la cabecera, en bancos de 16 KiB (hasta 4095)
+mj_chr8:    .res 1              ; CHR, en bancos de 8 KiB (0 = CHR-RAM)
+mj_mapper:  .res 1              ; reg 131 y reg 141 del juego (cabecera: mapper 7-0; byte 8 de NES 2.0)
+mj_n20:     .res 1
 
         .segment "FDSBSS"
 mj_salto:   .res 2              ; sectores del archivo que faltan por saltar hasta el primero que se copia
@@ -57,17 +71,26 @@ mjo_inicial:
         bpl     @c
         lda     l_prg16
         sta     mj_prg16
+        lda     l_prg_hi
+        sta     mj_prg16+1
         lda     l_chr8
         sta     mj_chr8
+        lda     l_mapper
+        sta     mj_mapper
+        lda     l_n20
+        sta     mj_n20
         lda     #1
         sta     mj_ok
-        ; la CHR: sector PRG / 512 = prg16 x 32
-        lda     #0
+        lda     mj_chr8                 ; CHR-RAM (el COOLBOY): nada que copiar
+        beq     @prg
+        ; la CHR: sector PRG / 512 = prg16 x 32 (16 bits: con CHR-ROM, PRG de menos de 32 MiB)
+        lda     mj_prg16+1
         sta     mj_salto+1
         lda     mj_prg16
         ldx     #5
 @x32:   asl
         rol     mj_salto+1
+        bcs     mj_err
         dex
         bne     @x32
         sta     mj_salto
@@ -85,7 +108,7 @@ mjo_inicial:
         jsr     tramo_chr
         jsr     mj_copiar
         bcs     mj_err
-        lda     #0
+@prg:   lda     #0
         jsr     mj_trozo                ; el trozo 0 de la PRG
         bcs     mj_err
         lda     #32
@@ -119,21 +142,28 @@ mj_trozo:
         lda     #0
         sta     mj_salto
         jsr     mj_nada
-        lda     mj_pedido               ; bancos de 16 KiB que quedan desde este trozo (32 como mucho)
-        asl
-        asl
-        asl
-        asl
-        asl
+        lda     #0                      ; bancos de 16 KiB que quedan desde este trozo (32 como mucho)
+        sta     mj_n+1
+        lda     mj_pedido
+        ldx     #5
+@x:     asl
+        rol     mj_n+1
+        dex
+        bne     @x
         sta     mj_n                    ; (trozo x 32)
         lda     mj_prg16
         sec
         sbc     mj_n
-        bcc     @mal
+        tax
+        lda     mj_prg16+1
+        sbc     mj_n+1
+        bcc     @mal                    ; el trozo no existe
+        bne     @32
+        txa
         beq     @mal
         cmp     #33
         bcc     :+
-        lda     #32
+@32:    lda     #32
 :       tax                             ; prg_rest = bancos x 16384
         lsr
         lsr
@@ -272,47 +302,129 @@ mjo_recargar:
         sta     mj_ven,x
         dex
         bpl     @v
-        lda     mj_ven                  ; el trozo pedido
+        lda     mj_ven                  ; el trozo pedido (bit 7: pedido desde la RAM)
+        and     #$3F
         jsr     mj_trozo
-        bcs     @mal
-        ldx     #(stub_fin - stub - 1)
+        bcc     :+
+@mal:   rts
+:       ldx     #REG_MAPPER_HI          ; el submapper y el mapper alto (la vuelta los borra); el reg 131, al final
+        stx     REG_SEL
+        lda     mj_n20
+        sta     REG_DAT
+        ldx     #(ST_LEN - 1)           ; el trozo de la pila, completo
 @s:     lda     stub,x
-        sta     STUB,x
+        sta     T_STUB,x
         dex
         bpl     @s
-        lda     mj_ven+1                ; la escritura: dirección y dato
-        sta     STUB + (st_dir - stub)
+        lda     mj_mapper
+        sta     T_STUB + (st_map - stub)
+        lda     mj_n20                  ; el 228 (110.RBF): la escritura que eligió el banco; el 268 no la necesita (se
+        and     #$0F                    ; queda la de $4017 de la plantilla)
+        bne     :+
+        lda     mj_ven+1
+        sta     T_STUB + (st_dir - stub)
         lda     mj_ven+2
-        sta     STUB + (st_dir - stub) + 1
+        sta     T_STUB + (st_dir - stub) + 1
         lda     mj_ven+3
-        sta     STUB + (st_dato - stub)
-        lda     mj_ven+4                ; por donde seguía el juego
-        sta     STUB + (st_pc - stub)
+        sta     T_STUB + (st_dato - stub)
+:       lda     mj_ven+4                ; por donde seguía el juego ($8000-$FFFF; en la RAM, tal cual)
+        sta     T_STUB + (st_pc - stub)
         lda     mj_ven+5
-        sta     STUB + (st_pc - stub) + 1
+        sta     T_STUB + (st_pc - stub) + 1
+        lda     e_s                     ; los registros del juego
+        sta     T_STUB + (st_s - stub)
+        lda     e_p
+        sta     T_STUB + (st_p - stub)
+        lda     e_a
+        sta     T_STUB + (st_a - stub)
+        lda     e_x
+        sta     T_STUB + (st_x - stub)
+        lda     e_y
+        sta     T_STUB + (st_y - stub)
+        lda     e_s                     ; el trozo acaba en $0100 + S - 1 (el pha de dentro escribe en $0100 + S)
+        sec
+        sbc     #ST_LEN
+        bcs     :+
+        lda     #0                      ; (pila casi llena: no pasa en los juegos medidos)
+:       sta     T_DEST
+        sta     T_VEC
+        lda     #$01
+        sta     T_VEC+1
+        ldx     #(RUT_LEN - 1)          ; la rutina final, a la zona de trabajo
+@r:     lda     rutina,x
+        sta     T_RUT,x
+        dex
+        bpl     @r
         lda     #1
         sta     en_juego                ; un RESET en el juego vuelve al menú como siempre
-        lda     #REG_MAPPER_MJ
+        jmp     T_RUT
+
+; Corre en T_RUT (solo direcciones fijas: se puede copiar): la RAM del juego desde el banco 9, el trozo a su pila y salto.
+rutina: lda     #REG_RAM_BANCO
         sta     REG_SEL
-        jmp     STUB
-@mal:   rts
+        lda     #9
+        sta     REG_DAT
+        ldx     #0
+@r:     lda     $6000,x
+        sta     a:$0000,x
+        lda     $6100,x
+        sta     $0100,x
+        lda     $6200,x
+        sta     $0200,x
+        lda     $6300,x
+        sta     $0300,x
+        lda     $6400,x
+        sta     $0400,x
+        lda     $6500,x
+        sta     $0500,x
+        lda     $6600,x
+        sta     $0600,x
+        lda     $6700,x
+        sta     $0700,x
+        inx
+        bne     @r
+        ldx     T_DEST
+        ldy     #0
+@s:     lda     T_STUB,y
+        sta     $0100,x
+        inx
+        iny
+        cpy     #ST_LEN
+        bne     @s
+        lda     #REG_MAPPER
+        sta     REG_SEL
+        jmp     (T_VEC)
+rutina_fin:
+RUT_LEN = rutina_fin - rutina
 
-REG_MAPPER_MJ = 131
-
-; Se copia a STUB ($0200) y se completa: reg 131 = 228 (desde aquí $8000-$FFFF es el juego), la escritura, y el salto.
-stub:   lda     #MJ_MAPPER
+; Plantilla del trozo que va a la pila del juego (T_STUB): reg 131 = el mapper (desde aquí $8000-$FFFF es el juego), la
+; escritura del 228, los registros y el salto.
+stub:
+st_map = * + 1
+        lda     #0
         sta     REG_DAT
         lda     #$FF
         sta     $4017                   ; APU: sin IRQ de la secuencia
 st_dato = * + 1
-        lda     #0
+        lda     #$FF
 st_dir = * + 1
-        sta     $8000
+        sta     $4017
+st_s = * + 1
         ldx     #$FD
         txs
+st_p = * + 1
         lda     #0
-        tax
-        tay
+        pha
+st_a = * + 1
+        lda     #0
+st_x = * + 1
+        ldx     #0
+st_y = * + 1
+        ldy     #0
+        plp
 st_pc = * + 1
         jmp     $8000
 stub_fin:
+ST_LEN = stub_fin - stub
+.assert T_STUB + ST_LEN <= T_DEST, error, "T_STUB pisa T_DEST"
+.assert T_RUT + RUT_LEN <= T_STUB, error, "la rutina pisa T_STUB"

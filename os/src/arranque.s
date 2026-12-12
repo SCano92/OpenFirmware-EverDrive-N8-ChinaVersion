@@ -23,6 +23,8 @@
         .export e_a, e_x, e_y, e_s, e_p, e_regs, e_4403
         .import principal, nmi
 
+MJ_PEND   = $5FF8               ; FPGA (110/111.RBF), modo OS: $4D si hay un trozo pendiente (n8_os_iface.v)
+REG_RAM_BANCO = 129             ; FPGA, modo OS: banco de 8 KiB de la PRG-RAM en $6000-$7FFF
 REG9_OS   = %00000001           ; reg 9 del CPLD en el OS: bits 1:0 = 01 ($8000-$FFFF = PRG-RAM), sin más bits.
                                 ; Es lo que deja la BIOS. Un juego (o el lanzador del v13) puede haber puesto los
                                 ; bits 2-4; los bits 1:0 no cambian (estamos corriendo en esa RAM).
@@ -51,11 +53,11 @@ e_4403:         .res 1
 
 ; $8000. El primer byte no puede ser $EA: el 255.RBF de fábrica activaría su cargador (bios-n8-clon.md §4).
 reset:
-        sei                             ; $78
+        php                             ; P del juego (multijuego: se le devuelve; antes del sei para guardar su bit I)
+        sei
         sta     e_a
         stx     e_x
         sty     e_y
-        php
         pla
         sta     e_p
         tsx
@@ -135,7 +137,33 @@ reset:
         lda     #>nada
         sta     $FFFF
 
+        ; Multijuego (110/111.RBF, mj_ovl.s): si la FPGA tiene un trozo pendiente, la RAM del juego (2 KiB) se guarda en el
+        ; banco 9 de la PRG-RAM antes de borrarla (el banco del orden alfabético: el menú lo rehace al entrar en la carpeta).
+        ; mj_ovl.s la devuelve justo antes de seguir con el juego. El código se cambia a sí mismo (corre en la PRG-RAM).
+        lda     MJ_PEND
+        cmp     #$4D
+        bne     @borrar
+        lda     #REG_RAM_BANCO
+        sta     REG_SEL
+        lda     #9
+        sta     REG_DAT
+        lda     #$00
+        sta     @g + 2
+        lda     #$60
+        sta     @g + 5
+        ldy     #8
+        ldx     #0
+@g:     lda     a:$0000,x               ; (absoluto: el byte alto se cambia)
+        sta     $6000,x
+        inx
+        bne     @g
+        inc     @g + 2
+        inc     @g + 5
+        dey
+        bne     @g
+
         ; RAM de la CPU a cero (la pila está vacía: no hemos llamado a nada)
+@borrar:
         lda     #0
         tax
 @ram:   sta     $0000,x
