@@ -25,6 +25,7 @@
 `ifndef N8_RBF_109
 `ifndef N8_RBF_110
 `ifndef N8_RBF_111
+`ifndef N8_RBF_112
 `define N8_RBF_100
 `define N8_RBF_101
 `define N8_RBF_102
@@ -46,6 +47,11 @@
 `endif
 `endif
 `endif
+`endif
+`endif
+// 112.RBF: el MMC5 del 103 con la caché de bancos (docs/cache-bancos.md)
+`ifdef N8_RBF_112
+`define N8_RBF_103
 `endif
 
 module n8_top (
@@ -123,11 +129,28 @@ module n8_top (
     assign      mj_ext = 1'b1;
     wire        vs_on = 1'b0;
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd268);
+`elsif N8_RBF_112
+    assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b0;
+    wire        vs_on = 1'b0;
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd5);
 `else
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
     assign      mj_on = 1'b0;
     assign      mj_rbf = 1'b0;
+`endif
+    // Caché de bancos (112.RBF): el MMC5 dice si a un registro de banco en uso le falta su página (c_miss, c_req) y el OS
+    // escribe la tabla (c_wa/c_wd/c_wtog) y lee los bits de uso (c_ref) en el modo OS.
+    wire        mj_cache, c_miss, c_wtog, c_clrtog;
+    wire [7:0]  c_req, c_ref, c_wa, c_wd;
+`ifdef N8_RBF_112
+    assign      mj_cache = 1'b1;
+`else
+    assign      mj_cache = 1'b0;
+    assign      c_miss = 1'b0;
+    assign      c_req = 8'd0;
+    assign      c_ref = 8'd0;
 `endif
 
     wire [18:10] os_prg_a, os_chr_a;
@@ -144,7 +167,9 @@ module n8_top (
         .prg_wr(os_prg_wr), .chr_a(os_chr_a), .chr_en(os_chr_en), .chr_wr(os_chr_wr),
         .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10),
         .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout),
-        .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi), .mj_ext(mj_ext), .mj_hi8000(mj_hi8000)
+        .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi), .mj_ext(mj_ext), .mj_hi8000(mj_hi8000),
+        .mj_cache(mj_cache), .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref),
+        .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog)
     );
 
     // El número de mapper llega tal cual de la cabecera de la ROM (reg 131). El OS v13 de fábrica cambia el 219
@@ -378,7 +403,25 @@ module n8_top (
 `endif
 `ifdef N8_RBF_103
     // MMC5 (RBF propio). PPU-data (fill/ExRAM) y split/audio: iteraciones posteriores.
+`ifdef N8_RBF_112
+    // 112.RBF: los registros solo vuelven a cero con RESET (map_reset) y se congelan en el modo OS; la caché.
+    wire [7:0] ppudo_005, ppudoe_005;
+    wire [26:0] bus_005;
+    wire [7:0]  do_005, doe_005;
+    wire [9:0]  snd_005;
+    mapper_mmc5 #(.CACHE(1)) m005 (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk),
+        .map_id(mapper_id[7:0]), .chr_size(chr_size),
+        .prg_a(bus_005[25:17]), .chr_a(bus_005[16:8]), .prg_rom_en(bus_005[7]), .prg_ram_en(bus_005[6]),
+        .prg_wr(bus_005[5]), .chr_en(bus_005[4]), .chr_wr(bus_005[3]), .ciram_en(bus_005[2]),
+        .ciram_a10(bus_005[1]), .irq(bus_005[0]), .chr_raw(bus_005[26]),
+        .cpu_dout(do_005), .cpu_doe(doe_005), .snd(snd_005), .ppu_din(ppu_d), .ppu_dout(ppudo_005), .ppu_doe(ppudoe_005),
+        .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
+        .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref) );
+`else
     `N8_MAPPER_M5(mapper_mmc5, m005, bus_005, do_005, doe_005, snd_005, ppudo_005, ppudoe_005)
+`endif
 `endif
 
     // Un número de mapper no implementado (o de otro RBF) se comporta como NROM.

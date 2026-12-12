@@ -66,7 +66,17 @@ module n8_os_iface (
     input  wire        mj_on,       // 1 = el mapper del juego es uno de los del multijuego
     input  wire [5:0]  mj_hi,       // trozo de 512 KiB al que va la lectura de $8000-$FFFF (lo calcula el mapper)
     input  wire        mj_ext,      // 111.RBF: el juego puede pedir un trozo desde la RAM ($5FF1-$5FF3)
-    input  wire [5:0]  mj_hi8000    // 111.RBF: trozo de $8000 con los registros del momento (el de la petición)
+    input  wire [5:0]  mj_hi8000,   // 111.RBF: trozo de $8000 con los registros del momento (el de la petición)
+
+    // caché de bancos (112.RBF, MMC5 de hasta 1 MiB + 1 MiB; mapper_mmc5.v con CACHE = 1, docs/cache-bancos.md)
+    input  wire        mj_cache,    // 1 = el RBF de la caché: la parada la da c_miss
+    input  wire        c_miss,      // un registro de banco en uso apunta a una página que no está en la SRAM
+    input  wire [7:0]  c_req,       // esa página (bit 7 = CHR)
+    input  wire [7:0]  c_ref,       // bits de uso del byte cpu_a[3:0] (ventana $5FE0-$5FEB del modo OS)
+    output reg  [7:0]  c_wa,        // escritura de la tabla: regs 145 (índice) y 146 (dato; el índice avanza)
+    output reg  [7:0]  c_wd,
+    output reg         c_wtog,
+    output reg         c_clrtog     // reg 147: borrar los bits de uso
 );
 
     localparam R_PRG_BANK = 8'd128;
@@ -80,6 +90,9 @@ module n8_os_iface (
     localparam R_VOLUMEN  = 8'd137;
     localparam R_MAPPER_HI = 8'd141;
     localparam R_FILA_ROJA = 8'd142;
+    localparam R_C_IDX     = 8'd145;   // caché (112.RBF): índice de la tabla
+    localparam R_C_VAL     = 8'd146;   // caché: dato de la tabla (bit 7 = cargada, bits 5-0 = hueco); el índice avanza
+    localparam R_C_REF     = 8'd147;   // caché: borrar los bits de uso
     localparam R_MJ_TROZO  = 8'd144;   // multijuego (110.RBF): trozo de 512 KiB cargado en la SRAM PRG; borra lo pendiente
     localparam R_FILA_INFO = 8'd143;   // fila de tiles del fondo que se sirve desde el banco chr_bank + 1 (color 3)   // fila de tiles del fondo que se sirve desde el banco de los sprites
 
@@ -177,27 +190,36 @@ module n8_os_iface (
     // escritura (el lanzador sigue con JMP ($FFFC), que ya lee el vector del OS) con el trozo de $8000 pedido. En la
     // ventana, $5FF9 bit 7 = 1 (petición desde la RAM) y $5FFD/$5FFE = esa dirección tal cual (bit 15 = 0).
     reg [1:0] vs_st;
-    reg [5:0] mj_trozo, mj_pedido;
+    reg [5:0] mj_trozo;
+    reg [7:0] mj_pedido;
+    reg [7:0] c_idx;
+    reg [7:0] ppu_ctrl_j;      // 112: el último PPUCTRL que escribió el juego (el OS lo devuelve: NMI encendida)
     reg       mj_pend, mj_vuelta, mj_pet;
     reg [14:0] mj_wa, mj_pc;
     reg [7:0] mj_wd;
     initial begin
-        vs_st = 2'd0; mj_trozo = 6'd0; mj_pedido = 6'd0; mj_pend = 1'b0; mj_vuelta = 1'b0; mj_pet = 1'b0;
+        c_idx = 8'd0; c_wa = 8'd0; c_wd = 8'd0; c_wtog = 1'b0; c_clrtog = 1'b0; ppu_ctrl_j = 8'd0;
+        vs_st = 2'd0; mj_trozo = 6'd0; mj_pedido = 8'd0; mj_pend = 1'b0; mj_vuelta = 1'b0; mj_pet = 1'b0;
         mj_wa = 15'd0; mj_pc = 15'd0; mj_wd = 8'd0;
     end
     wire vs_win  = vs_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF0);
     wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw;
-    wire mj_falta = mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0) && (mj_hi != mj_trozo);
+    // 112: la parada va en la primera lectura de la ROM tras la escritura del registro de banco (la del opcode que sigue),
+    // salvo las de los vectores ($FFFA-$FFFF: la NMI o la IRQ que entra antes; la parada llega al opcode del manejador)
+    wire vector  = (cpu_a[14:3] == 12'hFFF) && (cpu_a[2:1] != 2'b00);
+    wire mj_falta = mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0) &&
+                    (mj_cache ? (c_miss && !vector) : (mj_hi != mj_trozo));
     wire mj_pide = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF1);
     wire mj_dir  = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a[14:1] == 14'h2FF9);   // $5FF2/$5FF3
     wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3) || mj_pide;
     wire mj_ven  = mj_rbf && os_mode && romsel_n && cpu_rw && (cpu_a[14:3] == 12'hBFF);   // $5FF8-$5FFF
+    wire c_ven   = mj_cache && os_mode && romsel_n && cpu_rw && (cpu_a[14:4] == 11'h5FE);  // $5FE0-$5FEF: bits de uso
     reg [7:0] mj_dato;
     always @(*) begin
         case (cpu_a[2:0])
             3'd0: mj_dato = mj_pend ? 8'h4D : 8'h00;
-            3'd1: mj_dato = {mj_pet, 1'b0, mj_pedido};
-            3'd2: mj_dato = mj_wa[7:0];
+            3'd1: mj_dato = mj_cache ? mj_pedido : {mj_pet, 1'b0, mj_pedido[5:0]};
+            3'd2: mj_dato = mj_cache ? ppu_ctrl_j : mj_wa[7:0];
             3'd3: mj_dato = {1'b1, mj_wa[14:8]};
             3'd4: mj_dato = mj_wd;
             3'd5: mj_dato = mj_pc[7:0];
@@ -205,8 +227,8 @@ module n8_os_iface (
             default: mj_dato = {2'd0, mj_trozo};
         endcase
     end
-    assign vs_doe  = vs_lee || mj_falta || mj_ven;
-    assign vs_dout = mj_ven ? mj_dato :
+    assign vs_doe  = vs_lee || mj_falta || mj_ven || c_ven;
+    assign vs_dout = mj_ven ? mj_dato : c_ven ? c_ref :
                      (mj_falta || vs_st == 2'd1) ? 8'h6C : (vs_st == 2'd2) ? 8'hFC : 8'hFF;
 
     always @(negedge m2) begin
@@ -224,6 +246,13 @@ module n8_os_iface (
         else if (vs_lee)
             vs_st <= vs_st + 2'd1;
 
+        if (mj_cache && !os_mode && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd0)
+            ppu_ctrl_j <= cpu_d;                            // 112: PPUCTRL del juego
+        if (reg_win && wr && cpu_a[1:0] == 2'd1 && os_mode) begin
+            if (reg_sel == R_C_IDX) c_idx <= cpu_d;
+            if (reg_sel == R_C_VAL) begin c_wa <= c_idx; c_wd <= cpu_d; c_wtog <= ~c_wtog; c_idx <= c_idx + 8'd1; end
+            if (reg_sel == R_C_REF) c_clrtog <= ~c_clrtog;
+        end
         if (mj_on && !os_mode && !romsel_n && wr) begin     // la última escritura en $8000-$FFFF del juego
             mj_wa <= cpu_a;
             mj_wd <= cpu_d;
@@ -238,11 +267,11 @@ module n8_os_iface (
             mj_pet    <= 1'b0;
         end else if (mj_falta) begin
             mj_pc     <= cpu_a;
-            mj_pedido <= mj_hi;
+            mj_pedido <= mj_cache ? c_req : {2'd0, mj_hi};
             mj_vuelta <= 1'b1;
             mj_pet    <= 1'b0;
         end else if (mj_pide) begin                         // 111: petición desde la RAM, vuelta al OS ya
-            mj_pedido <= mj_hi8000;
+            mj_pedido <= {2'd0, mj_hi8000};
             mj_pend   <= 1'b1;
             mj_vuelta <= 1'b0;
             mj_pet    <= 1'b1;
