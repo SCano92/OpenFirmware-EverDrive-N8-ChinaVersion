@@ -229,8 +229,8 @@ for k, juego in enumerate(int(x) for x in a.juegos.split(',')):
     comprobar(ok, f'juego {juego}: el lanzador pide el trozo {m.vueltas[0][0] if m.vueltas else "?"} de los gráficos desde la RAM ({r})')
     if ok:
         ram0, a0, x0, y0, s0 = m.antes
-        # el trozo de la pila está por debajo de S (31 bytes y el pha): no cuenta
-        dif = [i for i in range(0x800) if m.ram[i] != ram0[i] and not (0x100 + s0 - 31 <= i <= 0x100 + s0)]
+        # el trozo de la pila está por debajo de S (el stub, ST_LEN + 4 = 43 bytes): no cuenta
+        dif = [i for i in range(0x800) if m.ram[i] != ram0[i] and not (0x100 + s0 - 43 <= i <= 0x100 + s0)]
         comprobar(not dif and (m.cpu.a, m.cpu.x, m.cpu.y, m.cpu.s) == (a0, x0, y0, s0),
                   f'juego {juego}: vuelve a $02FF con la RAM y A, X, Y, S como estaban ({len(dif)} bytes distintos)')
         comprobar(bytes(m.prgrom) == PRG[graf * 0x80000:(graf + 1) * 0x80000], f'juego {juego}: el trozo {graf} en la SRAM PRG')

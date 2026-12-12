@@ -50,7 +50,7 @@
         .include "version.inc"
         .include "textos_ids.inc"
 
-        .import mjo_inicial, mjo_recargar
+        .import mjo_inicial, mjo_recargar, mjo_validar
         .import compon_ayuda, vol_reg, opc_bits, ppu_dir, textos_fijos, espacio, sin_scroll, repetir, subir_filas, reencender
         .import opc_rst, firma_opc, pintar_fijos, temas, cadena, txt_ptr, idioma_cargar, releer_lista, fila_roja, fila_info
         .importzp ptr, nmis, botones, antes, nuevos, fila_sub, filas_pend, sel_ant
@@ -118,6 +118,7 @@ opc_fallo:  .res 1              ; 1 = no se pudo cargar el idioma: la próxima v
         jmp     opc_pantalla            ; $7010
         jmp     mjo_inicial             ; $7013 (mj_ovl.s: multijuego)
         jmp     mjo_recargar            ; $7016
+        jmp     mjo_validar             ; $7019
 
 opc_pantalla:
         lda     #3                      ; el título (fila 3, las cuatro páginas) en el color de la línea de información; la fila

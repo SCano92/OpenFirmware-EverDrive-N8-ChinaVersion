@@ -54,6 +54,12 @@ Vale para los multijuegos en los que el cambio de trozo va seguido de un salto (
 - Límite: `tramo_sig` (fat.s) cuenta hasta 65535 clústeres por tramo; con clústeres de 512 bytes una ROM de 32 MiB
   seguida pasaría de eso (las tarjetas usan 4 KiB o más).
 
+## 112.RBF: MMC5 grande (caché de bancos)
+
+No va por trozos de 512 KiB sino por páginas (PRG 16 KiB, CHR 8 KiB) con una tabla en la FPGA: ver
+[cache-bancos.md](cache-bancos.md). Usa la misma vuelta al OS; el stub ocupa ahora ST_LEN + 4 bytes bajo S
+(restaura también el PPUCTRL del juego).
+
 ## Pruebas
 
 - `hdl/sim/tb_multijuego.v` (`make -C hdl sim`).

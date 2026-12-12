@@ -33,7 +33,7 @@
         .include "os.inc"
 
         .export ovl_localizar, ovl_cargar, id_compilacion, ovl_ok
-        .export mj_inicial, mj_recargar, guardar_ultimo, cargar_ultimo
+        .export mj_inicial, mj_recargar, mj_validar, guardar_ultimo, cargar_ultimo
         .export fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar, eep_aviso, gg_aplicar, gg_pantalla, gg_aviso
         .import opc_bits
         .import abrir_edfc, dir_buscar, arch_abrir, arch_contiguo, arch_lba, arch_tam, fat_error, pt_err
@@ -161,6 +161,8 @@ mj_inicial:
         llamar  OVL_OPC, 1
 mj_recargar:
         llamar  OVL_OPC, 2
+mj_validar:                             ; desde leer_cabecera, con una ROM grande
+        llamar  OVL_OPC, 3
 fds_carga:
         llamar  OVL_FDS, 0
 fds_bios:                               ; la BIOS del usuario a la SRAM PRG y su CRC32

@@ -23,8 +23,9 @@
 
         .export l_sin_partida, r_ini, l_ent
         .export bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, l_prg_hi, l_grande
+        .export l_trainer
         .exportzp lz_dst := dst, lz_bloques := bloques
-        .import mj_inicial
+        .import mj_inicial, mj_validar
         .export lanzar, l_error, l_rbf, nombre_rbf, leer_cabecera, l_prg16, l_chr8, l_cfg, abrir_edfc
         .exportzp l_mapper, l_n20, l_vista
         .import dir_abrir_raiz, dir_abrir, dir_buscar
@@ -74,7 +75,8 @@ l_prg16:    .res 1
 l_chr8:     .res 1
 l_cfg:      .res 1
 l_trainer:  .res 1
-l_grande:   .res 1              ; PRG de más de 512 KiB: el RBF del multijuego (mj_ovl.s): 110 (mapper 228) o 111 (268); si no, 0
+l_grande:   .res 1              ; ROM grande: el RBF del multijuego (mj_ovl.s): 110 (mapper 228), 111 (268) o 112 (MMC5 con más
+                                ; de 512 KiB de PRG o de CHR, con la caché de bancos); si no, 0
 l_prg_hi:   .res 1              ; NES 2.0: bits 11-8 del número de bancos de 16 KiB de PRG (byte 9, nibble bajo; solo multijuego)
 l_fds:      .res 1              ; 1 = se lanza un disco FDS (fds_ovl.s)
 l_ent:      .res 5              ; sector e índice de la entrada de la ROM en su carpeta
@@ -637,9 +639,7 @@ leer_cabecera:
         sta     l_chr8
         cmp     #65
         bcc     @cab
-@tam:   lda     #L_TAM
-        sec
-        rts
+        inc     l_grande                ; CHR de más de 512 KiB: solo el MMC5 con la caché (abajo)
 @cab:   lda     sector+6
         and     #$1B
         sta     l_cfg
@@ -685,26 +685,9 @@ leer_cabecera:
 @ya:    lda     l_prg16
         ora     l_prg_hi
         beq     @tam2
-        lda     l_grande                ; multijuego: el 228 (iNES) con el 110.RBF o el 268 (NES 2.0) con el 111.RBF; sin «trainer»
+        lda     l_grande                ; ROM grande: qué RBF la juega lo decide mj_validar (overlay, mj_ovl.s)
         beq     @vale
-        ldx     #110
-        lda     l_mapper
-        cmp     #228
-        beq     @g8
-        ldx     #111
-        cmp     #12
-        bne     @tam2
-        lda     l_n20
-        and     #$0F
-        cmp     #1                      ; 268 = $10C
-        bne     @tam2
-        beq     @g
-@g8:    lda     l_n20
-        and     #$0F
-        bne     @tam2
-@g:     lda     l_trainer
-        bne     @tam2
-        stx     l_grande
+        jmp     mj_validar
 @vale:  clc
         rts
 @tam2:  lda     #L_TAM
