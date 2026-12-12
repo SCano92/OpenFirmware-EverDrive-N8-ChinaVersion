@@ -9,8 +9,9 @@
 ;                  menú (no vuelve a quien llama: salta al bucle del menú) y Start vuelve a quien llama, que lanza el juego. Si el
 ;                  juego no es un .nes, no tiene archivo o este no tiene ningún truco, vuelve sin tocar la pantalla.
 ;   2 gg_aviso     (A sobre un juego, principal.s) con trucos activados, enseña dos líneas (filas 26 y 27) durante ~2 s o hasta un
-;                  botón: cuántos hay activados y cuántos no válidos. (Los resultados «aplicado / no encontrado» no se pueden
-;                  enseñar antes de lanzar —solo se saben con la PRG ya copiada, cuando el FPGA ya no tiene la fuente del OS—: los
+;                  botón: cuántos hay activados y cuántos no válidos. Acarreo = 0 si lo ha
+;                  enseñado: sigue a la vista mientras carga el juego (lanzar.s: l_vista). (Los resultados «aplicado / no
+;                  encontrado» no se pueden enseñar antes de lanzar —solo se saben con la PRG ya copiada, cuando el FPGA ya no tiene la fuente del OS—: los
 ;                  guarda N8GG y los enseña la pantalla de trucos.)
 ; El nombre del juego (pt_corto, pt_nom, pt_lfn, pt_len) lo prepara quien llama (partida_nombre).
 ;
@@ -115,6 +116,9 @@ g_on:       .res 1              ; trucos activados y válidos
 g_inv:      .res 1              ; trucos no válidos
 g_sel:      .res 1              ; el truco elegido en la pantalla
 g_e:        .res 1              ; fin del nombre en la línea
+g_w:        .res 1              ; columnas del nombre (15 con resultado, 26 sin él)
+g_w1:       .res 1              ; g_w - 1 (la del «…»)
+g_rt:       .res 1              ; el texto del resultado de la fila (1-3), 0 = sin resultado
 g_ioff:     .res 1              ; desplazamiento de los textos del idioma en gtab
 g_num:      .res 1
 g_pa:       .res 2              ; dirección de la PPU de una fila del aviso
@@ -1323,7 +1327,7 @@ titulo: ldx     #<(NT + 4 * 32 + 1)
         bne     @c
 @fin:   rts
 
-; La fila del truco g_ntr: «[x] nombre            resultado».
+; La fila del truco g_ntr: «[x] nombre            resultado». Sin resultado, el nombre usa también su columna (26 en vez de 15).
 fila_truco:
         lda     g_ntr
         ldx     #1
@@ -1336,8 +1340,6 @@ fila_truco:
         lda     #']'
         sta     PPUDATA
         jsr     espacio
-        jsr     pon_nombre
-        jsr     espacio
         lda     g_res                   ; no válido: siempre; si no, el resultado del último lanzamiento de este juego
         cmp     #3
         beq     @t
@@ -1348,18 +1350,43 @@ fila_truco:
         lda     g_ntr
         jsr     res_get
         bne     @t
-@v:     ldy     #0
-        lda     #10
-        jmp     rellena
-@t:     jsr     gtxt                    ; (textos 1, 2 y 3: aplicado, no encontrado, no válido)
+@v:     lda     #0
+@t:     sta     g_rt
+        ldx     #14
+        cmp     #0
+        bne     :+
+        ldx     #25
+:       stx     g_w1
+        inx
+        stx     g_w
+        jsr     pon_nombre
+        lda     g_rt
+        beq     @r
+        jsr     espacio
+        lda     g_rt                    ; (textos 1, 2 y 3: aplicado, no encontrado, no válido)
+        jsr     gtxt
         jsr     cadm
         lda     #10
         jmp     rellena
+@r:     rts
 
-; El nombre del truco: lo que sigue a los códigos; sin él, los códigos (15 columnas, con «…» si no cabe).
+; El nombre del truco (g_w columnas, con «…» si no cabe): lo que sigue a los códigos; sin él, los códigos. En una línea no
+; válida, lo que sigue a su primer «#» (si lo tiene y hay algo detrás); si no, la línea tal cual.
 pon_nombre:
         ldx     g_nom
-        cpx     #$FF
+        lda     g_res
+        cmp     #3
+        bne     @nom
+        ldy     #$FF
+@bus:   iny
+        lda     linea,y
+        beq     @nom
+        cmp     #'#'
+        bne     @bus
+        iny
+        tya
+        tax
+@nom:   cpx     #$FF
         bne     :+
         ldx     #0
 :       jsr     salta
@@ -1386,7 +1413,7 @@ pon_nombre:
         sta     g_t2                    ; letras
         ldx     g_t
         ldy     #0
-@w:     cpy     #15
+@w:     cpy     g_w
         bcs     @fin
         cpx     g_e
         bcs     @pad
@@ -1394,19 +1421,19 @@ pon_nombre:
         cmp     #' '
         bcs     :+
         lda     #' '
-:       cpy     #14
+:       cpy     g_w1
         bne     @p
         pha
-        lda     g_t2
-        cmp     #16
+        lda     g_w
+        cmp     g_t2                    ; caben todas: sin «…»
         pla
-        bcc     @p
+        bcs     @p
         lda     #C_PUNTOS
 @p:     sta     PPUDATA
         inx
         iny
         bne     @w
-@pad:   cpy     #15
+@pad:   cpy     g_w
         bcs     @fin
         jsr     espacio
         iny
@@ -1426,13 +1453,13 @@ salta:  lda     linea,x
 ; ---------------------------------------------------------------------------------------------- aviso (A sobre el juego)
 gg_aviso:
         jsr     es_nes
-        bne     @fuera
+        bne     @no
         jsr     idioma_off
         jsr     prepara_clave
         ini_lista MODO_CUENTA
         jsr     trabajo
         lda     g_on
-        beq     @fuera                  ; ninguno activado: nada que decir
+        beq     @no                     ; ninguno activado: nada que decir
         sta     g_num
         lda     #<(NT + 26 * 32 + 1)
         sta     g_pa
@@ -1467,7 +1494,10 @@ gg_aviso:
         ldx     g_t
         dex
         bne     @w
-@fuera: rts
+@fuera: clc                             ; acarreo = 0: el aviso está en pantalla (sigue a la vista mientras carga)
+        rts
+@no:    sec
+        rts
 
 ; La plantilla de ptr (con «#» = g_num) en la fila de g_pa, tras la NMI; el resto de la fila en blanco.
 aviso_fila:

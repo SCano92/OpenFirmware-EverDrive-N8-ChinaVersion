@@ -31,7 +31,8 @@ CHR-RAM y sin partida. En la SRAM PRG:
 
 | Dónde | Qué |
 |---|---|
-| `0x00000 + (carga & $FFF)` | los datos del NSF (lo que sigue a la cabecera), hasta `0x7F000` (508 KiB) |
+| `0x00000 + (carga & $FFF)` | los datos del NSF (lo que sigue a la cabecera), hasta `0x7E000` (504 KiB; con el FDS, ver abajo) |
+| `0x7E100-0x7EFFF` (banco 126) | la fuente del reproductor: la pone en `$E000` al arrancar para subirla a la PPU (`$E000-$E0FF`: `ayuda`, con el FDS) |
 | `0x7F000-0x7FFFF` (banco 127) | el reproductor (4 KiB); el mapper lo pone en `$F000` al encender |
 | `0x7FE80` | la cabecera del NSF (128 bytes) |
 | `0x7FF00` | los chips que suenan (bits de la cabecera, `$7B`) |
@@ -57,8 +58,9 @@ segmento `NSFOVL`) se enlaza con el OS para correr en `$D500`, pero ld65 lo deja
 Makefile lo pone **al principio de `EDFC/NSFPLAY.BIN`**, delante del reproductor en los tres idiomas del menú:
 
 ```
-NSFPLAY.BIN (13312 bytes) = NSFOVL.BIN (2 sectores: el lanzador)
-                          + nsf_en/banco.bin + nsf_es/banco.bin + nsf_pt/banco.bin (8 sectores cada uno)
+NSFPLAY.BIN (25600 bytes) = NSFOVL.BIN (2 sectores: el lanzador)
+                          + nsf_en/banco.bin + nsf_es/banco.bin + nsf_pt/banco.bin (16 sectores cada uno: los bancos 126,
+                            la fuente, y 127, el reproductor)
 ```
 
 El lanzador copia el banco del idioma que muestra el menú (`idioma_cargado`: 0 inglés, 1 español, 2 portugués; si
@@ -88,8 +90,9 @@ llega al 5B). Mezcla: cada chip con la ganancia base de su juego, sumados y reco
 
 | Dirección | Qué |
 |---|---|
-| `$5400-$57FF` | 1 KiB de RAM propia (página `0x2400` de la PRG-RAM): el núcleo del reproductor vive ahí, así el NSF tiene para él toda la RAM de la consola, como manda el formato (en la RAM de la consola, el driver de Konami de *Akumajou Densetsu* lo pisaba) |
+| `$5400-$57FF` | 1 KiB de RAM propia (página `0x2400` de la PRG-RAM): el núcleo del reproductor vive ahí (`$5400-$553F`) y su página de sprites (`$5700-$57FF`), así el NSF tiene para él toda la RAM de la consola, como manda el formato (en la RAM de la consola, el driver de Konami de *Akumajou Densetsu* lo pisaba) |
 | `$5800-$5802` | (lectura) canales de los chips encendidos y con volumen |
+| `$5804` | (escritura) D0 = 1: silencio de la pausa. La salida de los chips de expansión se queda en su nivel de reposo sin tocar su estado (el `$4015` solo calla la consola), así que al quitar la pausa la música sigue donde estaba. Va en los tres RBF (107, 108 y 109); se quita al cambiar de pista y con el reset |
 | `$5810-$5814` | (lectura) nivel 0-3 de la consola: pulso 1, pulso 2, triángulo, ruido, DMC |
 | `$5820-$5828` | VRC6 (pulso 1, pulso 2, sierra), MMC5 (pulsos y PCM), 5B (A, B, C) |
 | `$5830-$5837` | N163, canales 0-7 |
@@ -164,13 +167,25 @@ INIT y a PLAY al ritmo de la cabecera (el fotograma se mide con el *sprite 0 hit
 lee el mando y hace la pausa. La pantalla en vivo: tras PLAY, en el vblank, el núcleo pone un momento el banco del reproductor en la
 ventana de PLAY (comprueba antes, fuera del vblank, con una suma que sigue el banco de INIT), llama a `vivo` (código
 que no depende de dónde está) y vuelve a poner el del NSF. `vivo` va en ciclos de 4 fotogramas: en uno el reloj, el
-botón y el avance (y prepara las barras fuera del vblank) y en cada uno de los otros tres una fila de barras, así que
+botón y el avance y en cada uno de los otros tres una fila de barras (y, ya fuera del vblank, prepara la siguiente), así que
 cada vblank escribe como mucho unos 32 bytes. Si PLAY acaba ya dentro del vblank (un fotograma pesado), no se sabe
 cuánto queda de él: ese fotograma no toca la pantalla (el reloj no se atrasa). Escribir fuera del vblank, con la PPU
 dibujando, deja artefactos en la pantalla y en la CHR-RAM (la fuente), que se acumulan: pasaba con las tres filas de
 barras a la vez, que casi llenaban el vblank (*Gimmick!* al cambiar de pista), y con un PLAY de unos 26 700 ciclos
 (un NSF del N163 hacia el segundo 38). En EmuDrive, la última escritura queda ahora en la línea 250 (el vblank acaba
-en la 261).
+en la 261). En el fotograma del reloj, antes, `vivo` rehace la OAM con una DMA desde `$5700` (la página de
+sprites del reproductor: el sprite 0 y los demás escondidos), porque hay NSF cuyo código escribe en la OAM y dejaban
+sprites basura en la pantalla (issue #17).
+
+`vivo` tiene que acabar antes de la línea del sprite 0 del fotograma siguiente (unos 4 200 ciclos desde que empieza el
+vblank): si acaba después, el núcleo espera al otro sprite 0 y se pierde un fotograma entero. Antes, el fotograma del
+texto preparaba además las tres filas de barras: con 13 barras (la consola y un N163 de 8 canales, *Strange Memories
+of Death* de *Gimmick!* en un arreglo para el N163) tardaba unos 4 300 ciclos, y el cálculo de la barra del avance
+(una vuelta por tramo lleno y otra por minuto) lo alargaba con el tiempo: hacia el minuto y medio se perdía uno de
+cada cinco o seis fotogramas (0,82 llamadas a PLAY por fotograma en EmuDrive) y la música y el reloj iban más lentos.
+Ahora cada fotograma de barras prepara una fila (tras la fila 3, con los niveles de ese fotograma, la 1; tras la 1,
+la 2; tras la 2, la 3; `empezar` prepara las tres) y el fotograma más largo queda en unos 1 770 ciclos: con ese NSF,
+1,00 llamadas por fotograma durante 200 s y `vivo` acaba siempre dentro del vblank (línea 256).
 
 ### Velocidad de PLAY
 

@@ -13,7 +13,11 @@ cartucho lee de la tarjeta sale de nuestro repositorio, **sin ningún archivo de
   (`EDFC/MAPS/254.RBF`) y su tabla (`EDFC/MAPROUT.BIN`).
 
 Del cartucho solo se usa su **BIOS** (en la memoria flash del propio cartucho), que no se toca. **Es la primera
-versión estable.** Novedades de la v1.2.0: cabeceras **NES 2.0** (mappers 256-767 y submappers; mappers nuevos
+versión estable.** Novedades de la v1.2.1 (revisión menor): el **reproductor NSF** suena a la velocidad de la
+cabecera, con **VRC7** (`EDFC/MAPS/108.RBF`) y **FDS** (`EDFC/MAPS/109.RBF`), pantalla nueva en gris y sin basura
+en pantalla (aporte de SCano92); opción **«RESET reinicia el juego»**; retoques del menú. **Cambian todos los RBF**:
+se recomienda formatear la SD y copiarlo todo de nuevo (guarda antes `EDFC/SAVE`, `DISKSYS.ROM` y `EDFC/GG`).
+Novedades de la v1.2.0: cabeceras **NES 2.0** (mappers 256-767 y submappers; mappers nuevos
 268, 286 y 319; 199 mappers), **reproductor de música NSF** (`EDFC/NSFPLAY.BIN` y `EDFC/MAPS/107.RBF`, aporte de
 SCano92), **fuente de 224 caracteres** (Windows-1252) con la fila elegida en rojo por la FPGA, la línea de
 información del juego en su color, trucos **Game Genie** activables por juego desde el menú (opción global en
@@ -45,7 +49,11 @@ the factory**:
   (`EDFC/MAPS/254.RBF`) and their table (`EDFC/MAPROUT.BIN`).
 
 Only the cartridge's **BIOS** (in the cartridge's own flash memory) is used, and it is left untouched. **This is the
-first stable version.** New in v1.2.0: **NES 2.0** headers (mappers 256-767 and submappers; new mappers 268, 286
+first stable version.** New in v1.2.1 (minor revision): the **NSF player** plays at the header's speed, with the
+**VRC7** (`EDFC/MAPS/108.RBF`) and the **FDS** (`EDFC/MAPS/109.RBF`), a new grey screen and no screen garbage
+(contributed by SCano92); a **"RESET restarts game"** option; menu polish. **All RBF files change**: we recommend
+formatting the SD card and copying everything again (back up `EDFC/SAVE`, `DISKSYS.ROM` and `EDFC/GG` first).
+New in v1.2.0: **NES 2.0** headers (mappers 256-767 and submappers; new mappers 268, 286
 and 319; 199 mappers), an **NSF music player** (`EDFC/NSFPLAY.BIN` and `EDFC/MAPS/107.RBF`, contributed by SCano92),
 a **224-character font** (Windows-1252) with the selected row painted red by the FPGA, the game information line in
 its own colour, **Game Genie** cheats switchable per game from the menu (global option in Options, **off by

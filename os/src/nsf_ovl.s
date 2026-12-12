@@ -6,15 +6,15 @@
 ; zona de trabajo y salta a su principio con ns_e = 0 (nsf_prep) o 1 (nsf_carga).
 ;
 ; nsf_prep: con el NSF recién abierto (r_ini, y su tamaño en ns_atam) comprueba la cabecera (pistas, dirección de
-; carga en $8000-$FFFF, o $6000-$FFFF con el FDS, y datos + desplazamiento hasta 0x7F000, o 0x3D000 con el FDS) y
+; carga en $8000-$FFFF, o $6000-$FFFF con el FDS, y datos + desplazamiento hasta 0x7E000, o 0x3D000 con el FDS) y
 ; deja el lanzamiento listo: mapper 31, 512 KiB de PRG, CHR-RAM, sin partida, l_nsf = el RBF, l_cfg = los chips que
 ; suenan con él y nsf_volv = el volumen del primero. El RBF es el 108 (el reproductor con el VRC7, siempre encendido:
 ; l_cfg = 0) si el NSF declara el VRC7 y ningún otro chip; si no, el 107 (VRC6, MMC5, N163 y 5B; mapper_nsf.v los lee
 ; en el reg 134: bits 2, 4, 5 y 6; volumen del primero de VRC6, 5B, N163, MMC5), y un VRC7 junto a otros no suena.
 ; Con el FDS, el 109 (el reproductor con el FDS, siempre encendido: l_cfg = 0; volumen el del FDS), y los otros chips
 ; que declare no suenan.
-; nsf_carga: con el 107.RBF o el 108.RBF ya en el FPGA (modo OS), copia a la SRAM PRG el reproductor (4 KiB, al banco 127 =
-; 0x7F000), la cabecera del NSF (a 0x7FE80, donde el reproductor la lee), en 0x7FF00 los chips que suenan (el
+; nsf_carga: con el 107.RBF o el 108.RBF ya en el FPGA (modo OS), copia a la SRAM PRG el reproductor (8 KiB, a los bancos
+; 126, la fuente desde 0x7E100, y 127 = 0x7F000), la cabecera del NSF (a 0x7FE80, donde el reproductor la lee), en 0x7FF00 los chips que suenan (el
 ; reproductor los prepara y los enseña) y los datos del NSF desde 0x00000 + (dirección de carga & $FFF).
 ; Con el FDS (109.RBF; mapper_nsf.v: $6000-$DFFF es RAM, en la SRAM PRG, y hay bancos también en $5FF6/$5FF7):
 ;   - sin bancos, los datos van desde 0x00000 + (carga - $6000): las 10 ventanas de $6000-$FFFF son los bancos 0-9;
@@ -124,7 +124,7 @@ prep:   ldx     #3
         sta     ns_tam0,x
         dex
         bpl     :-
-        clc                             ; fin = datos + desplazamiento: hasta 0x7F000 (FDS: 0x3D000)
+        clc                             ; fin = datos + desplazamiento: hasta 0x7E000 (FDS: 0x3D000)
         lda     ns_tam
         adc     sector+8
         lda     ns_ofs
@@ -138,7 +138,7 @@ prep:   ldx     #3
         cmp     #$07
         bcc     @vale
         bne     @grande
-        cpx     #$F0
+        cpx     #$E0                    ; (0x7E000: los bancos 126 y 127 son del reproductor)
         bcs     @grande
         bcc     @vale
 @lfds:  cmp     #$03
@@ -193,8 +193,8 @@ prep:   ldx     #3
 
 ; ---- nsf_carga
 carga:
-        ; ---- el reproductor: EDFC/NSFPLAY.BIN, detrás de este trozo (8 sectores por idioma: inglés, español y
-        ;      portugués; el del idioma del menú), a 0x7F000
+        ; ---- el reproductor: EDFC/NSFPLAY.BIN, detrás de este trozo (16 sectores por idioma: inglés, español y
+        ;      portugués; el del idioma del menú), a 0x7E000
         jsr     abrir_edfc
         bcc     :+
         jmp     @sd
@@ -220,6 +220,7 @@ carga:
 :       asl
         asl
         asl
+        asl
         adc     #NSFOVL_SEC             ; (acarreo = 0) los primeros sectores son este trozo y los idiomas de antes
         sta     ns_k
 @salta: jsr     arch_avanzar
@@ -228,9 +229,9 @@ carga:
 :
         dec     ns_k
         bne     @salta
-        lda     #$FE
-        jsr     ventana_ini
-        lda     #8
+        lda     #$FC                    ; los bancos 126 (la fuente) y 127 (el reproductor): 16 sectores; `ayuda`, con
+        jsr     ventana_ini             ; el FDS, se copia después en $E000-$E0FF del 126, que la fuente deja libre
+        lda     #16
         sta     ns_k
 @s:     jsr     arch_leer
         bcc     :+
