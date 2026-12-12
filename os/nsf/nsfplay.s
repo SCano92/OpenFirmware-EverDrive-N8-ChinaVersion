@@ -254,6 +254,7 @@ vivo:   lda     n_cuadros               ; el reloj: los fotogramas tocados desde
         lda     n_pausa
         eor     #1
         sta     n_pausa
+        sta     $5804                   ; y los chips de expansión (el mapper: D0 = silencio, sin perder su estado)
         lsr
         lda     #$0F
         bcc     :+
@@ -319,17 +320,12 @@ vivo:   lda     n_cuadros               ; el reloj: los fotogramas tocados desde
         sta     PPUADDR
         lda     n_pausa
         beq     @hora
-        lda     #'P'
+        ldx     #4                      ; «PAUSA» (al revés en la tabla: X baja de 4 a 0)
+:       lda     pausa,x
         sta     PPUDATA
-        lda     #'A'
-        sta     PPUDATA
-        lda     #'U'
-        sta     PPUDATA
-        lda     #'S'
-        sta     PPUDATA
-        lda     #'A'
-        sta     PPUDATA
-        bne     @icono
+        dex
+        bpl     :-
+        bne     @icono                  ; (X = $FF)
 @hora:  lda     n_m
         ldx     #'0'
 @m10:   cmp     #10
@@ -353,14 +349,14 @@ vivo:   lda     n_cuadros               ; el reloj: los fotogramas tocados desde
         ora     #'0'
         sta     PPUDATA
 @icono:
-        lda     #>P_ICONO               ; el botón central: ▶ o ❚❚
+        lda     #>P_ICONO               ; el botón central enseña lo que hará: ❚❚ mientras suena, ▶ en pausa
         sta     PPUADDR
         lda     #<P_ICONO
         sta     PPUADDR
-        ldx     #T_PLAY
+        ldx     #T_PAUSA
         lda     n_pausa
         beq     :+
-        ldx     #T_PAUSA
+        ldx     #T_PLAY
 :       stx     PPUDATA
         inx
         stx     PPUDATA
@@ -614,6 +610,7 @@ empezar:
         dex
         bpl     @apu
         sta     $4015
+        sta     $5804                   ; sin el silencio de la pausa (mapper_nsf.v)
         lda     #$0F
         sta     $4015
         lda     #$40
@@ -1271,6 +1268,7 @@ atributos:
 .segment "TEXTOS"
 guiones: .byte "--:--"
 .segment "RODATA"
+pausa:   .byte "ASUAP"
 bits:    .byte $01, $02, $04, $08, $10, $20
 ; Canales, en grupos: bit del chip en CAB_CHIP ($80: la consola), registro de nivel ($58xx) y dos letras del primero y
 ; cuántos son (los siguientes: registro y segunda letra + 1). Orden: la consola, VRC6, VRC7 (solo con el 108.RBF), FDS (109),
