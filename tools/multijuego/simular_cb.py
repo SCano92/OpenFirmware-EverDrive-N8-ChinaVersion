@@ -211,6 +211,7 @@ for k, juego in enumerate(int(x) for x in a.juegos.split(',')):
         m.reset_consola()
         m.correr(2_500_000, nmi_cada=9000)
         comprobar(m.mapper == 0xFF and m.pend == 0 and 'Pocket' in m.pantalla(), 'RESET: el menú del OS, sin nada pendiente')
+    m.vueltas.clear()
     r = lanzar()
     comprobar(r == 'parada' and m.juego() and m.rbf111(), f'lanzado con el 111.RBF: reg 131 = 12, reg 141 = 1 ({r})')
     comprobar(bytes(m.prgrom) == PRG[:0x80000] and m.trozo == 0 and m.fpga.get(132) == 31, 'el trozo 0 (el menú) en la SRAM PRG')
