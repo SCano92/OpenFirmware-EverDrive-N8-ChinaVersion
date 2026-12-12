@@ -635,9 +635,9 @@
   "donde": "Ayuda del mensaje 26",
   "max": 30,
   "sufijo": "",
-  "en": "Press RESET before power-off",
-  "es": "Pulsa RESET antes de apagar",
-  "pt": "Aperte RESET antes de desligar"
+  "en": "Hold RESET before power-off",
+  "es": "Mantén RESET antes de apagar",
+  "pt": "Segure RESET antes de desligar"
  },
  {
   "id": "a27",
@@ -1085,9 +1085,9 @@
   "donde": "Línea",
   "max": 29,
   "sufijo": "",
-  "en": "RESET         back to menu",
-  "es": "RESET         volver al menú",
-  "pt": "RESET         voltar ao menu"
+  "en": "Hold RESET    back to menu",
+  "es": "Mantén RESET  volver al menú",
+  "pt": "Segure RESET  voltar ao menu"
  },
  {
   "id": "c8",

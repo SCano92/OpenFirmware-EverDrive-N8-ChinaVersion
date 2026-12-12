@@ -31,7 +31,8 @@ CHR-RAM y sin partida. En la SRAM PRG:
 
 | Dónde | Qué |
 |---|---|
-| `0x00000 + (carga & $FFF)` | los datos del NSF (lo que sigue a la cabecera), hasta `0x7F000` (508 KiB) |
+| `0x00000 + (carga & $FFF)` | los datos del NSF (lo que sigue a la cabecera), hasta `0x7E000` (504 KiB; con el FDS, ver abajo) |
+| `0x7E100-0x7EFFF` (banco 126) | la fuente del reproductor: la pone en `$E000` al arrancar para subirla a la PPU (`$E000-$E0FF`: `ayuda`, con el FDS) |
 | `0x7F000-0x7FFFF` (banco 127) | el reproductor (4 KiB); el mapper lo pone en `$F000` al encender |
 | `0x7FE80` | la cabecera del NSF (128 bytes) |
 | `0x7FF00` | los chips que suenan (bits de la cabecera, `$7B`) |
@@ -57,8 +58,9 @@ segmento `NSFOVL`) se enlaza con el OS para correr en `$D500`, pero ld65 lo deja
 Makefile lo pone **al principio de `EDFC/NSFPLAY.BIN`**, delante del reproductor en los tres idiomas del menú:
 
 ```
-NSFPLAY.BIN (13312 bytes) = NSFOVL.BIN (2 sectores: el lanzador)
-                          + nsf_en/banco.bin + nsf_es/banco.bin + nsf_pt/banco.bin (8 sectores cada uno)
+NSFPLAY.BIN (25600 bytes) = NSFOVL.BIN (2 sectores: el lanzador)
+                          + nsf_en/banco.bin + nsf_es/banco.bin + nsf_pt/banco.bin (16 sectores cada uno: los bancos 126,
+                            la fuente, y 127, el reproductor)
 ```
 
 El lanzador copia el banco del idioma que muestra el menú (`idioma_cargado`: 0 inglés, 1 español, 2 portugués; si
@@ -88,7 +90,7 @@ llega al 5B). Mezcla: cada chip con la ganancia base de su juego, sumados y reco
 
 | Dirección | Qué |
 |---|---|
-| `$5400-$57FF` | 1 KiB de RAM propia (página `0x2400` de la PRG-RAM): el núcleo del reproductor vive ahí, así el NSF tiene para él toda la RAM de la consola, como manda el formato (en la RAM de la consola, el driver de Konami de *Akumajou Densetsu* lo pisaba) |
+| `$5400-$57FF` | 1 KiB de RAM propia (página `0x2400` de la PRG-RAM): el núcleo del reproductor vive ahí (`$5400-$553F`) y su página de sprites (`$5700-$57FF`), así el NSF tiene para él toda la RAM de la consola, como manda el formato (en la RAM de la consola, el driver de Konami de *Akumajou Densetsu* lo pisaba) |
 | `$5800-$5802` | (lectura) canales de los chips encendidos y con volumen |
 | `$5804` | (escritura) D0 = 1: silencio de la pausa. La salida de los chips de expansión se queda en su nivel de reposo sin tocar su estado (el `$4015` solo calla la consola), así que al quitar la pausa la música sigue donde estaba. Va en los tres RBF (107, 108 y 109); se quita al cambiar de pista y con el reset |
 | `$5810-$5814` | (lectura) nivel 0-3 de la consola: pulso 1, pulso 2, triángulo, ruido, DMC |
@@ -171,7 +173,9 @@ cuánto queda de él: ese fotograma no toca la pantalla (el reloj no se atrasa).
 dibujando, deja artefactos en la pantalla y en la CHR-RAM (la fuente), que se acumulan: pasaba con las tres filas de
 barras a la vez, que casi llenaban el vblank (*Gimmick!* al cambiar de pista), y con un PLAY de unos 26 700 ciclos
 (un NSF del N163 hacia el segundo 38). En EmuDrive, la última escritura queda ahora en la línea 250 (el vblank acaba
-en la 261).
+en la 261). En el fotograma del reloj, antes, `vivo` rehace la OAM con una DMA desde `$5700` (la página de
+sprites del reproductor: el sprite 0 y los demás escondidos), porque hay NSF cuyo código escribe en la OAM y dejaban
+sprites basura en la pantalla (issue #17).
 
 ### Velocidad de PLAY
 

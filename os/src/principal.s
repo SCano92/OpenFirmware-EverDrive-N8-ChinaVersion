@@ -29,7 +29,7 @@
 
         .export principal, nmi, ppu_dir, cadena, info_de_ent, dec16, fila_blanca, copia_src
         .export vol_reg, textos_fijos, espacio, sin_scroll, repetir, subir_filas, releer_lista
-        .export fila_roja, fila_info, reencender, firma_opc, opc_bits, pintar_fijos, compon_ayuda, temas
+        .export fila_roja, fila_info, reencender, firma_opc, opc_bits, opc_rst, pintar_fijos, compon_ayuda, temas
         .exportzp antes, nuevos, fila_sub, filas_pend, sel_ant
         .import txt_src, txt_ptr, idioma_arranque, ovl_localizar, ovl_cargar
         .exportzp ptr, dst, src, botones, nmis, mando_on, w16
@@ -45,7 +45,7 @@
         .importzp ord_src, ord_k, ord_n
         .import leer_cabecera, l_prg16, l_chr8, l_cfg, arch_abrir, arch_leer
         .import fds_reconocer, fds_caras, fds_cod, fds_rev
-        .importzp l_mapper, l_n20
+        .importzp l_mapper, l_n20, l_vista
         .import nsf_es, sector
         .importzp dir_ent, dir_pos, clus
 
@@ -97,6 +97,7 @@ info_cnt:   .res 1              ; fotogramas que faltan para leer la informació
 info_borrar: .res 1             ; 1 = vaciar la fila 26 (el cursor se ha movido)
 rep_dir:    .res 1              ; dirección mantenida y fotogramas que lleva (repetición)
 rep_cnt:    .res 1
+pad_ant:    .res 1              ; la lectura anterior del mando, sin filtrar (NMI)
 dir_min:    .res 1              ; las direcciones que han estado pulsadas en TODAS las lecturas del mando desde la última vez que repetir
                                 ; miró (la NMI hace el AND; $FF = ninguna soltada). El OS puede estar bloqueado leyendo la SD varios
                                 ; fotogramas sin llamar a repetir: una dirección soltada y vuelta a pulsar en ese tiempo no cuenta como mantenida.
@@ -115,6 +116,7 @@ mando_lo:   .res 1              ; byte bajo de la dirección de la PPU donde van
         .segment "BSS"
 vol_reg:    .res 6              ; volumen del sonido de expansión de cada chip: FDS, VRC6, VRC7, 5B, N163, MMC5; 0-8 (4 = calibrado),
                                 ; el valor del reg 137 al lanzar un juego con ese chip (lanzar.s)
+opc_rst:    .res 1              ; RESET reinicia el juego (1; de fábrica 0): N8OP +15 (y +16 = su suma + $A5); lanzar.s, reg 136
 opc_bits:   .res 1              ; opciones: bit 0 = diagnóstico a la vista (de fábrica, 0); bit 1 = 1: no abrir el último juego al
                                 ; encender (de fábrica, 0 = sí); bits 2-3 = tema de colores (0 = clásico); bits 4-5 = idioma
                                 ; (0 inglés, 1 español, 2 portugués; el 3 no vale); bit 6 = 1: tras RESET en un juego, el menú
@@ -687,6 +689,9 @@ abrir_sel:
         jsr     gg_prep
         bcs     @lanza
         jsr     gg_aviso                ; (un fallo del overlay no impide lanzar)
+        bcs     @lanza
+        lda     #%00001010              ; acarreo = 0: el aviso está en pantalla y sigue a la vista mientras carga
+        jmp     lanzar_vista
 @lanza: jmp     lanzar_sel
 @fin:   rts
 
@@ -919,8 +924,11 @@ div20:  ldx     #0
 ; Lanza la entrada de la fila del cursor. Si no se puede, muestra por qué y vuelve al menú.
 lanzar_sel:
         lda     #0
-        sta     mando_on
+lanzar_vista:                           ; A = PPUMASK durante la carga (lanzar.s: l_vista)
+        sta     l_vista
         sta     PPUMASK
+        lda     #0
+        sta     mando_on
         sta     PPUCTRL
         jsr     buscar_sel
         bcs     @error_sd
@@ -2095,7 +2103,7 @@ cargar_ultimo:
 ; ------------------------------------------------------------------------------------------------ opciones
 ; Select+Start: la pantalla de opciones (opciones.s, el overlay 1) corre en el banco 8: ovl_cargar lo lee de la tarjeta y deja
 ; el banco 8 en la ventana. Si no se puede (OS.BIN no encontrado o de otra compilación...), el mensaje L_SD con su código.
-OPC = $6120                     ; banco 8: "N8OP", +4 paso del FDS (0-8), +5 suma, +6 opciones, +7 suma + $A5, +8..+13 pasos de FDS, VRC6, VRC7, 5B, N163 y MMC5, +14 $5A + su suma
+OPC = $6120                     ; banco 8: "N8OP", +4 paso del FDS (0-8), +5 suma, +6 opciones, +7 suma + $A5, +8..+13 pasos de FDS, VRC6, VRC7, 5B, N163 y MMC5, +14 $5A + su suma, +15 RESET reinicia el juego (0/1), +16 suma + $A5
 opciones:
         lda     #0
         sta     esc_act
@@ -2117,6 +2125,7 @@ opc_cargar:
         bpl     @d
         lda     #0
         sta     opc_bits
+        sta     opc_rst
         jsr     banco_marca
         ldx     #3
 @f:     lda     OPC,x
@@ -2154,7 +2163,15 @@ opc_cargar:
         sta     vol_reg,x
         dex
         bpl     @v
-@op:    lda     OPC+6
+@op:    lda     OPC+15                  ; RESET reinicia el juego: 0 o 1 con su suma (un N8OP de antes: 0)
+        cmp     #2
+        bcs     @o6
+        tax
+        adc     #$A5                    ; (acarreo = 0)
+        cmp     OPC+16
+        bne     @o6
+        stx     opc_rst
+@o6:    lda     OPC+6
         clc
         adc     #$A5
         cmp     OPC+7
@@ -2201,8 +2218,13 @@ nmi:    pha
         rol     botones
         dex
         bne     @b
-        lda     botones                 ; (repetir: ¿se soltó alguna dirección desde que miró?)
-        and     dir_min
+        lda     pad_ant                 ; una dirección solo se suelta si falta en dos lecturas seguidas: una lectura suelta sin
+        and     #%00001111              ; ella (contacto sucio, mando de famiclón) no es soltar y volver a pulsar (issue #3)
+        ldx     botones
+        stx     pad_ant
+        ora     botones
+        sta     botones
+        and     dir_min                 ; (repetir: ¿se soltó alguna dirección desde que miró?)
         sta     dir_min
 @sin_mando:
         inc     nmis
@@ -2644,7 +2666,7 @@ letras_mando:
 ; elegido (color 2, rojo en el clásico) y la línea de información (color 3, issue #16). Sin $0D (negro «más negro que negro»).
 temas:
         .byte   $0F, $30, $16, $28      ; clásico: blanco, rojo y amarillo
-        .byte   $01, $30, $28, $3C      ; azul: blanco, amarillo y celeste
+        .byte   $01, $30, $28, $27      ; azul: blanco, amarillo y naranja (el celeste no se distinguía sobre el azul)
         .byte   $0F, $2A, $30, $28      ; verde: verde, blanco y amarillo
         .byte   $0F, $27, $30, $3C      ; ámbar: ámbar, blanco y celeste
 fuente:

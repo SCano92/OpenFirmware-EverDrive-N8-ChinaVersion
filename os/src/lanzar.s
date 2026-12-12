@@ -11,7 +11,7 @@
 ;   3. EDFC/MAPS/NNN.RBF: tiene que estar contiguo, porque se pasa al FPGA con una sola lectura múltiple;
 ;   4. configurar el FPGA desde la RAM (ram_config): mientras se configura no hay nada en $8000-$FFFF;
 ;   5. copiar la PRG por la ventana $4800 (reg 128) y la CHR por la PPU (reg 130);
-;   6. regs 132 (PRG), 133 (CHR), 134 (byte 6 de la cabecera), 141 (byte 8 NES 2.0: mapper alto y submapper), 136 (reset corto), 137 (volumen), marca de partida pendiente (con
+;   6. regs 132 (PRG), 133 (CHR), 134 (byte 6 de la cabecera), 141 (byte 8 NES 2.0: mapper alto y submapper), 136 (reset: opc_rst), 137 (volumen), marca de partida pendiente (con
 ;      pila), marca en_juego y, desde la RAM, reg 131 = mapper y salto al vector de reset del juego.
 ;      (con .nes, antes de esos registros: trucos Game Genie de EDFC/GG/<nombre>.txt sobre la PRG copiada, gg.s)
 ; Volumen del sonido de expansión (reg 137): el paso del chip del mapper (vol_reg: FDS, VRC6, VRC7, 5B, N163, MMC5); un mapper
@@ -23,7 +23,7 @@
 
         .export l_sin_partida, r_ini, l_ent
         .export lanzar, l_error, l_rbf, nombre_rbf, leer_cabecera, l_prg16, l_chr8, l_cfg, abrir_edfc
-        .exportzp l_mapper, l_n20
+        .exportzp l_mapper, l_n20, l_vista
         .import dir_abrir_raiz, dir_abrir, dir_buscar
         .import fds_reconocer, banco_marca, dir_lba, dir_idx
         .import arch_abrir, arch_leer, arch_avanzar, arch_contiguo
@@ -33,7 +33,7 @@
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp
         .importzp E_FIN, E_DATOS
         .import sd_multi_ini, sd_parar, sd_base
-        .import en_juego, vol_reg
+        .import en_juego, vol_reg, opc_rst
         .import partida_nombre, partida_preparar, partida_marcar, partida_pendiente, pt_sect_nueva, pt_eep_tam
         .import eep_cargar, eep_aviso, fds_carga, fds_pend, fds_bios, gg_aplicar
         .importzp sd_lba, nombre
@@ -61,6 +61,7 @@ cfg_n:      .res 2              ; bloques del RBF que faltan
 cfg_reg2:   .res 1              ; reg 2 durante la carga: tarjeta seleccionada y ráfaga
 l_mapper:   .res 1
 l_n20:      .res 1              ; NES 2.0: byte 8 de la cabecera (mapper alto y submapper); iNES, FDS: 0
+l_vista:    .res 1              ; PPUMASK mientras carga: 0, o el aviso de los trucos a la vista (principal.s: lanzar_vista)
 
         .segment "BSS"
 l_error:    .res 1
@@ -98,6 +99,9 @@ fpga_reg:
         rts
 
 falla:  sta     l_error
+        lda     #0                      ; (con el aviso de los trucos a la vista, la pantalla se apaga)
+        sta     l_vista
+        sta     PPUMASK
         sec
         rts
 falla_sd:
@@ -169,6 +173,9 @@ lanzar:
 :       lda     pt_eep_tam              ; EEPROM: la partida vive en la FPGA, el aviso de apagar con RESET
         ora     pt_eep_tam+1
         beq     @sin_pila
+        lda     #0                      ; (escribe en la PPU: sin el aviso de los trucos)
+        sta     l_vista
+        sta     PPUMASK
         jsr     banco_marca
         jsr     eep_aviso
 @sin_pila:
@@ -308,7 +315,9 @@ lanzar:
         jsr     sd_multi_ini
         bcc     :+
         jmp     falla_sd
-:       jsr     ram_config              ; aquí cambia el FPGA; al volver, el RBF nuevo está en modo OS
+:       lda     #0                      ; mientras se configura, la PPU no tiene CHR: pantalla apagada
+        sta     PPUMASK
+        jsr     ram_config              ; aquí cambia el FPGA; al volver, el RBF nuevo está en modo OS
         pha
         jsr     sd_parar
         pla
@@ -366,8 +375,19 @@ lanzar:
         jsr     fpga_reg
         lda     #1                      ; CHR: $0000-$0FFF = banco 0 y $1000-$1FFF = banco 1
         sta     banco_chr
-        jsr     tramo_chr
-        jsr     tramo_ini
+        lda     l_vista                 ; con el aviso de los trucos: otra vez a la vista mientras se copia la PRG (la fuente
+        beq     @chr0                   ; sigue en los bancos 0-2 de la CHR); la PPU se prepara al llegar la CHR (trozo)
+        ldx     #REG_CHR
+        lda     #0
+        jsr     fpga_reg
+        bit     PPUSTATUS
+:       bit     PPUSTATUS
+        bpl     :-
+        lda     l_vista
+        sta     PPUMASK
+        bne     @chr1
+@chr0:  jsr     tramo_chr
+@chr1:  jsr     tramo_ini
 @tramo: jsr     tramo_sig
         bcc     :+
         jmp     falla_sd
@@ -432,7 +452,10 @@ lanzar:
         ora     l_nsf                   ; (ni FDS ni NSF)
         bne     :+
         jsr     gg_aplicar
-:       ldx     #REG_PRG_TAM
+:       lda     #0                      ; el juego empieza con la pantalla apagada
+        sta     PPUMASK
+        sta     l_vista
+        ldx     #REG_PRG_TAM
         lda     l_prg16
         sec
         sbc     #1
@@ -452,9 +475,12 @@ lanzar:
         ldx     #REG_MAPPER_HI          ; siempre (también 0): que no quede el del juego anterior. Lo recoge el reg 131
         lda     l_n20
         jsr     fpga_reg
-        ldx     #REG_CART_CFG
-        lda     #0                      ; reset corto: el reset vuelve al OS
-        jsr     fpga_reg
+        ldx     #REG_CART_CFG               ; bit 0: 0 = cualquier RESET vuelve al OS; 1 = un RESET corto reinicia el juego y se
+        lda     opc_rst                     ; vuelve con RESET mantenido 3 s o tres seguidos (opción; con NSF, siempre 0: su
+        ldy     l_nsf                       ; pantalla dice «RESET: al menú»)
+        beq     :+
+        lda     #0
+:       jsr     fpga_reg
         lda     l_nsf                   ; NSF: el volumen que eligió nsf_prep
         beq     @vmap
         lda     nsf_volv
@@ -700,7 +726,16 @@ trozo:  sta     n_lo
         ora     chr_rest+1
         ora     chr_rest+2
         beq     @nada
-        jmp     @chr
+        lda     l_vista                 ; el primer trozo de CHR con la pantalla encendida: se apaga y se prepara la PPU
+        beq     @chr_j
+        lda     #0
+        sta     l_vista
+        sta     PPUMASK
+        jsr     tramo_chr
+        lda     #0                      ; deja seleccionado otra vez el dato SPI
+        sta     REG_SEL
+        ldy     y0
+@chr_j: jmp     @chr
 @nada:  lda     REG_DAT                 ; lo que sobra al final del archivo
         iny
         bne     @nada

@@ -13,7 +13,13 @@ here: **our own OS** (menu in English, Spanish and Portuguese, battery saves, Fa
 **199 mappers** in Verilog. Clean-room implementation, validated against the Mesen2 emulator with synthetic-ROM
 fuzzing, simulation testbenches and real games on the console.
 
-> 🚀 **Latest version: v1.2.0 (10 Dec 2026).** **NES 2.0** headers (mappers 256-767 and submappers; new mappers 268,
+> 🚀 **Latest version: v1.2.1 (11 Dec 2026), minor revision.** The **NSF player** plays at the speed the file asks
+> for, with the **VRC7** (`108.RBF`) and the **FDS** (`109.RBF`), a new grey screen and no screen garbage (contributed
+> by SCano92); a new **"RESET restarts game"** option; menu polish. We recommend formatting the SD card and copying
+> everything again. Download it from [Releases](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/releases); what is new in every version is in
+> [CHANGELOG.md](CHANGELOG.md).
+>
+> 🚀 **v1.2.0 (10 Dec 2026).** **NES 2.0** headers (mappers 256-767 and submappers; new mappers 268,
 > 286 and 319), an **NSF music player** with expansion sound chips (contributed by SCano92), a new **224-character
 > menu font** (Windows-1252: accents for most Western European languages) with the selected row painted red by the
 > FPGA, the game information line in its own colour (issue #16), **Game Genie** cheats you can switch on and off per
@@ -168,6 +174,19 @@ MAX II CPLD.
 <sub>Photos by Angel Maya Marcelo, who tested it and reported it in the Facebook group, in
 <a href="https://www.facebook.com/groups/592467477571536/posts/3829041603914091/?comment_id=3829180850566833&amp;reply_comment_id=3829234110561507">this comment</a>.</sub>
 
+### EverDrive N8 China Version V1.2N (NES)
+
+Older Chinese clone in a translucent blue shell, board revision `V1.2N 04.04.2013` with an Altera CPLD and Cypress
+CY7C1049 SRAM for PRG and CHR. It works on a NES: loading is faster than with its factory firmware and it runs
+unlicensed games that the factory firmware did not.
+
+<p>
+<img src="docs/img/cartuchos/n8-v12n-placa.jpg" alt="EverDrive N8 China Version V1.2N, board, BACK SIDE" width="300">
+</p>
+
+<sub>Photo by <a href="https://github.com/protoman">protoman</a>, who tested it in
+<a href="https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/4">issue #4</a>.</sub>
+
 ## Installation
 
 > **You don't need to build anything.** Everything comes in a zip from
@@ -296,8 +315,8 @@ Everything is done with controller 1.
 
 | In a game | |
 |---|---|
-| Console **RESET** button | Back to the menu, with the cursor on the game. It **saves** the battery save and whatever the game wrote to an FDS disk |
-| **Lava RGB kit** (controller reset) | Hold **Select for 2.5 s**, then **Select + A for 5 s**: same as RESET |
+| Console **RESET** button | Back to the menu, with the cursor on the game. It **saves** the battery save and whatever the game wrote to an FDS disk. With the option **RESET restarts game**, a short press restarts the game like the original cartridge, and you go back to the menu by **holding RESET 3 s** (or with three quick presses) |
+| **Lava RGB kit** (controller reset) | Hold **Select for 2.5 s**, then **Select + A for 5 s**: same as RESET (with **RESET restarts game**, its burst of resets also takes you back to the menu; Select + A for about 1 s only restarts the game) |
 | **B + Select** ~1 s (FDS disks) | Flip the disk by hand, for the few disks with the same ID on both sides (normally sides switch automatically) |
 
 - **Switching off:** battery saves are also kept if you switch off inside the game (written at the next power-on: "Game saved"). What the game writes to an **FDS disk** and to the **EEPROM** of the Bandai games
@@ -341,6 +360,7 @@ ones; 8-letter codes patch every 8 KiB page where the compare byte matches. Deta
 | **Last game at power-on** | Yes / No | At power-on the menu opens the last game's folder with the cursor on it. With No, it opens the root |
 | **Last game after RESET** | Yes / No | When a game goes back to the menu with RESET, the menu opens its folder with the cursor on it. With No, it opens the root (the battery save is written anyway) |
 | **Game Genie cheats** | Yes / No | **No by default.** With Yes, Start on a game with a file in `EDFC/GG` opens its cheats screen and the active cheats are applied when launching (see [Game Genie cheats](#game-genie-cheats)) |
+| **RESET restarts game** | Yes / No | **No by default** (any RESET goes back to the menu). With Yes, a short RESET restarts the game like the original cartridge; **hold RESET 3 s**, or press it three times in a row, to go back to the menu (the Lava RGB kit's controller reset does the latter). NSF files always go back to the menu |
 | **Expansion audio volume** | page: FDS, VRC6, VRC7, 5B, N163, MMC5, each −4 … 0 … +4 | Cartridge sound volume against the console's, **per chip**. 0 = calibrated (games without a chip are unchanged). Only heard on a Famicom or a modded NES |
 | **Controls** | | Button summary |
 | **About** | | Version, developer, licence and links |
@@ -500,6 +520,7 @@ generate `MAPROUT.BIN` with `hdl/tools/gen_maprout.py` (or edit an existing one 
 - Angel Maya Marcelo: Krikzz's original EverDrive N8 ([Facebook group](https://www.facebook.com/groups/592467477571536/posts/3829041603914091/?comment_id=3829180850566833&reply_comment_id=3829234110561507)).
 - [SantiagoAcevedo](https://github.com/SantiagoAcevedo): SuperGame N8 PRO ([#8](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/8)).
 - [chipset-tech](https://github.com/chipset-tech): EverDive FC-N8 ([#15](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/15)).
+- [protoman](https://github.com/protoman): EverDrive N8 China Version V1.2N ([#4](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/4)).
 
 ## License
 
@@ -536,7 +557,13 @@ sus dos versiones: **Famicom y NES**. Todo lo que el cartucho lee de la microSD 
 Verilog. Implementación clean room, validada contra el emulador Mesen2 con fuzz de ROMs sintéticas, bancos de
 simulación y juegos reales en la consola.
 
-> 🚀 **Última versión: v1.2.0 (10-12-2026).** Cabeceras **NES 2.0** (mappers 256-767 y submappers; mappers nuevos 268,
+> 🚀 **Última versión: v1.2.1 (11-12-2026), revisión menor.** El **reproductor NSF** suena a la velocidad que pide el
+> archivo, con el **VRC7** (`108.RBF`) y el **FDS** (`109.RBF`), pantalla nueva en gris y sin basura en pantalla
+> (aporte de SCano92); opción nueva **«RESET reinicia el juego»**; retoques del menú. Se recomienda formatear la SD y
+> copiarlo todo de nuevo. Descárgala en [Releases](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/releases); las novedades de todas las versiones están en
+> [CHANGELOG.md](CHANGELOG.md).
+>
+> 🚀 **v1.2.0 (10-12-2026).** Cabeceras **NES 2.0** (mappers 256-767 y submappers; mappers nuevos 268,
 > 286 y 319), **reproductor de música NSF** con los chips de sonido de expansión (aporte de SCano92), **fuente nueva
 > del menú de 224 caracteres** (Windows-1252: los acentos de casi todas las lenguas de Europa occidental) con la fila
 > elegida pintada en rojo por la FPGA, la línea de información del juego en su propio color (issue #16), trucos
@@ -639,6 +666,15 @@ Altera MAX II. [Fotos](#krikzzs-original-everdrive-n8-legacy-nes)
 
 Fotos de Angel Maya Marcelo, que lo probó y lo contó en el grupo de Facebook, en
 [este comentario](https://www.facebook.com/groups/592467477571536/posts/3829041603914091/?comment_id=3829180850566833&reply_comment_id=3829234110561507).
+
+### EverDrive N8 China Version V1.2N (NES)
+
+Clon chino más antiguo con carcasa azul translúcida, placa de revisión `V1.2N 04.04.2013` con CPLD Altera y SRAM
+Cypress CY7C1049 para PRG y CHR. Funciona en una NES: carga más rápido que con su firmware de fábrica y arranca
+juegos sin licencia que el de fábrica no arrancaba. [Fotos](#everdrive-n8-china-version-v12n-nes)
+
+Foto de [protoman](https://github.com/protoman), que lo probó en el
+[issue #4](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/4).
 
 ## Instalación
 
@@ -768,8 +804,8 @@ Todo se maneja con el mando 1.
 
 | Durante el juego | |
 |---|---|
-| Botón **RESET** de la consola | Volver al menú, con el cursor sobre el juego. **Guarda** la partida con pila y lo que el juego haya escrito en un disco FDS |
-| **Kit Lava RGB** (reset por mando) | Mantener **Select 2,5 s** y luego **Select + A 5 s**: hace lo mismo que RESET |
+| Botón **RESET** de la consola | Volver al menú, con el cursor sobre el juego. **Guarda** la partida con pila y lo que el juego haya escrito en un disco FDS. Con la opción **RESET reinicia el juego**, un toque corto reinicia el juego como el cartucho original, y se vuelve al menú **manteniendo RESET 3 s** (o con tres toques seguidos) |
+| **Kit Lava RGB** (reset por mando) | Mantener **Select 2,5 s** y luego **Select + A 5 s**: hace lo mismo que RESET (con **RESET reinicia el juego**, su ráfaga de resets también lleva al menú; Select + A solo un segundo, más o menos, solo reinicia el juego) |
 | **B + Select** ~1 s (discos FDS) | Dar la vuelta al disco a mano, para los pocos discos con el mismo ID en las dos caras (normalmente el cambio de cara es automático) |
 
 - **Apagar:** las partidas con pila se guardan también si apagas dentro del juego (al encender sale «Partida
@@ -813,6 +849,7 @@ o en `$C000-$FFFF` si es mayor; los de 8 letras parchean cada página de 8 KiB d
 | **Último juego al encender** | Sí / No | Al encender, el menú abre la carpeta del último juego con el cursor sobre él. Con No, abre la raíz |
 | **Último juego tras RESET** | Sí / No | Al volver de un juego con RESET, el menú abre su carpeta con el cursor sobre él. Con No, abre la raíz (la partida se guarda igual) |
 | **Trucos Game Genie** | Sí / No | **De fábrica, No.** Con Sí, Start sobre un juego con archivo en `EDFC/GG` abre su pantalla de trucos y los trucos activados se aplican al lanzar (ver [Trucos Game Genie](#trucos-game-genie)) |
+| **RESET reinicia el juego** | Sí / No | **De fábrica, No** (cualquier RESET vuelve al menú). Con Sí, un RESET corto reinicia el juego como el cartucho original; para volver al menú, **mantén RESET 3 s** o púlsalo tres veces seguidas (es lo que hace el reset por mando del kit Lava RGB). Los NSF siempre vuelven al menú |
 | **Volumen expansión de audio** | página: FDS, VRC6, VRC7, 5B, N163, MMC5, cada uno −4 … 0 … +4 | Volumen del sonido del cartucho frente al de la consola, **por chip**. 0 = calibrado (los juegos sin chip no cambian). Solo se oye en la Famicom o en una NES modificada |
 | **Controles** | | Resumen de los botones |
 | **Acerca de** | | Versión, desarrollador, licencia y enlaces |
@@ -970,6 +1007,7 @@ Para usar los RBF en el N8: copiar `hdl/out/1xx.RBF` a `EDFC/MAPS/` de la SD y g
 - Angel Maya Marcelo: el EverDrive N8 original de Krikzz ([grupo de Facebook](https://www.facebook.com/groups/592467477571536/posts/3829041603914091/?comment_id=3829180850566833&reply_comment_id=3829234110561507)).
 - [SantiagoAcevedo](https://github.com/SantiagoAcevedo): SuperGame N8 PRO ([#8](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/8)).
 - [chipset-tech](https://github.com/chipset-tech): EverDive FC-N8 ([#15](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/15)).
+- [protoman](https://github.com/protoman): EverDrive N8 China Version V1.2N ([#4](https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion/issues/4)).
 
 ## Licencia
 
