@@ -90,6 +90,7 @@ llega al 5B). Mezcla: cada chip con la ganancia base de su juego, sumados y reco
 |---|---|
 | `$5400-$57FF` | 1 KiB de RAM propia (página `0x2400` de la PRG-RAM): el núcleo del reproductor vive ahí, así el NSF tiene para él toda la RAM de la consola, como manda el formato (en la RAM de la consola, el driver de Konami de *Akumajou Densetsu* lo pisaba) |
 | `$5800-$5802` | (lectura) canales de los chips encendidos y con volumen |
+| `$5804` | (escritura) D0 = 1: silencio de la pausa. La salida de los chips de expansión se queda en su nivel de reposo sin tocar su estado (el `$4015` solo calla la consola), así que al quitar la pausa la música sigue donde estaba. Va en los tres RBF (107, 108 y 109); se quita al cambiar de pista y con el reset |
 | `$5810-$5814` | (lectura) nivel 0-3 de la consola: pulso 1, pulso 2, triángulo, ruido, DMC |
 | `$5820-$5828` | VRC6 (pulso 1, pulso 2, sierra), MMC5 (pulsos y PCM), 5B (A, B, C) |
 | `$5830-$5837` | N163, canales 0-7 |
