@@ -33,7 +33,9 @@
         .exportzp antes, nuevos, fila_sub, filas_pend, sel_ant
         .import txt_src, txt_ptr, idioma_arranque, ovl_localizar, ovl_cargar
         .exportzp ptr, dst, src, botones, nmis, mando_on, w16
-        .import banco, mj_recargar
+        .import banco, mj_recargar, cargar_ultimo, guardar_ultimo
+        .export ruta_n, abrir_actual
+        .exportzp cur_k, cur_k_ok, sel_k, tmp
         .import tipo_arranque, arranques, resets, vueltas
         .import sd_iniciar, sd_error, sd_r1, sd_sdhc
         .import fat_montar, dir_abrir_raiz, dir_abrir_c, dir_siguiente, dir_guardar, dir_restaurar, ent_clus
@@ -57,8 +59,6 @@ FILA_T   = 6                    ; fila de tiles de la pantalla de la primera fil
 FILA_AYU = FILAS + 2            ; fila de filas_txt para la fila 27 de la pantalla
 BLOQ    = 16                    ; entradas por bloque de la caché pag_pos (posición del recorrido al principio de cada uno)
 MAX_PAG = 255                   ; páginas que se recuerdan: 4080 entradas por carpeta como mucho
-PROF    = 8                     ; carpetas de profundidad
-NOM     = 20                    ; caracteres del nombre de cada carpeta de la ruta
 LFN_MAX = 64                    ; tamaño de lfn_buf (fat.s)
 
 ; ------------------------------------------------------------------------------------------------ variables
@@ -140,7 +140,7 @@ ruta_clus:  .res 4 * PROF       ; clúster de cada carpeta de la ruta
 ruta_pag:   .res PROF           ; página y fila del cursor en la carpeta de arriba (para volver con B)
 ruta_fila:  .res PROF
 ruta_nom:   .res NOM * PROF     ; nombre de cada carpeta (para la cabecera)
-RUTA_TAM = 1 + 4 * PROF + PROF + PROF + NOM * PROF      ; ruta_n ... ruta_nom, seguidos
+; (RUTA_TAM, en os.inc: ruta_n ... ruta_nom, seguidos)
 
 ; ------------------------------------------------------------------------------------------------ código
         .segment "CODE"
@@ -2024,91 +2024,7 @@ ir_puesto:
         jmp     leer_pagina
 
 ; ------------------------------------------------------------------------------------------------ último juego
-; Guarda en el banco 8 (PRG-RAM con pila, detrás de la marca de partida) la ruta y el cursor del juego que se lanza.
-ULT = $6040
-guardar_ultimo:
-        jsr     banco_marca
-        ldx     #3
-@f:     lda     firma_ult,x
-        sta     ULT,x
-        dex
-        bpl     @f
-        lda     #$5A
-        sta     tmp
-        ldx     #0
-@r:     lda     ruta_n,x
-        sta     ULT+4,x
-        clc
-        adc     tmp
-        sta     tmp
-        inx
-        cpx     #RUTA_TAM
-        bne     @r
-        lda     sel_k                   ; el juego: su k en la carpeta
-        sta     ULT+4+RUTA_TAM
-        clc
-        adc     tmp
-        sta     tmp
-        lda     sel_k+1
-        sta     ULT+5+RUTA_TAM
-        clc
-        adc     tmp
-        sta     ULT+6+RUTA_TAM
-        rts
-
-; Al encender: si el banco 8 tiene un último juego válido y su carpeta sigue ahí, lo pone en la ruta y el cursor.
-cargar_ultimo:
-        jsr     banco_marca
-        ldx     #3
-@f:     lda     ULT,x
-        cmp     firma_ult,x
-        bne     @no
-        dex
-        bpl     @f
-        lda     #$5A
-        ldx     #0
-@s:     clc
-        adc     ULT+4,x
-        inx
-        cpx     #RUTA_TAM + 2
-        bne     @s
-        cmp     ULT+6+RUTA_TAM
-        bne     @no
-        lda     ULT+4                   ; profundidad
-        cmp     #PROF + 1
-        bcs     @no
-        ldx     #0
-@c:     lda     ULT+4,x
-        sta     ruta_n,x
-        inx
-        cpx     #RUTA_TAM
-        bne     @c
-        lda     ULT+4+RUTA_TAM
-        sta     cur_k
-        lda     ULT+5+RUTA_TAM
-        sta     cur_k+1
-        lda     #1
-        sta     cur_k_ok
-        lda     ruta_n                  ; la carpeta tiene que seguir siendo una carpeta: su primera entrada es «.»
-        beq     @si
-        jsr     abrir_actual
-        jsr     dir_siguiente
-        bcs     @raiz
-        ldy     #10
-@p:     lda     (dir_ent),y
-        cmp     n_punto,y
-        bne     @raiz
-        dey
-        bpl     @p
-        ldy     #11
-        lda     (dir_ent),y
-        and     #$10
-        beq     @raiz
-@si:    rts
-@raiz:  lda     #0
-        sta     ruta_n
-        sta     cur_k_ok
-@no:    rts
+; guardar_ultimo y cargar_ultimo están en el overlay 2 (eeprom.s; desde el 2026-12-12, para hacer sitio en la ROM del OS).
 
 ; ------------------------------------------------------------------------------------------------ opciones
 ; Select+Start: la pantalla de opciones (opciones.s, el overlay 1) corre en el banco 8: ovl_cargar lo lee de la tarjeta y deja
@@ -2631,7 +2547,6 @@ t_fat32:    .byte "FAT32 ", 0
 t_r1:       .byte " R1=", 0
 t_mapper:   .byte "Mapper ", 0
 t_ram:      .byte "RAM", 0
-firma_ult:  .byte "N8UL"
 firma_opc:  .byte "N8OP"
 
 ; fila de texto (0 = cabecera) -> dónde va en la pantalla y dónde está en filas_txt
@@ -2663,7 +2578,6 @@ nom_desp:
         .endrepeat
 pot10:  .byte   1, 10, 100, 1000 & $FF
 pot10_hi: .byte 0, 0, 0, 1000 >> 8
-n_punto: .byte  ".          "
 
 ; mensajes del lanzador (L_* de lanzar.s): sus textos y ayudas están en el bloque de idioma (textos.json: m1-m27, a1-a27)
 M_PROF = 9

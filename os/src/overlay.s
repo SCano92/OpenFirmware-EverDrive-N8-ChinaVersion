@@ -24,7 +24,7 @@
 ; Regla del banco 8: el código de un overlay corre con el banco 8 en la ventana $6000 y no lo cambia; si llama a una
 ; rutina residente que cambia el reg 129 (partida.s, orden.s), esta debe dejarlo otra vez en el 8 al volver.
 ;
-; Los trampolines (fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar y eep_aviso) tienen el nombre de lo que llaman:
+; Los trampolines (fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar, eep_aviso, guardar_ultimo y cargar_ultimo) tienen el nombre de lo que llaman:
 ; cargan el overlay y saltan a su entrada; si la carga falla, vuelven con el acarreo a 1 y A = L_SD, que es lo que ya
 ; hacen esas funciones al fallar la tarjeta (menos fds_pend, que da M_NOGUARDADA; eep_aviso ignora el fallo: es solo un
 ; aviso, y eep_cargar lo vuelve a dar). El de las opciones está en principal.s (`opciones`).
@@ -33,7 +33,7 @@
         .include "os.inc"
 
         .export ovl_localizar, ovl_cargar, id_compilacion, ovl_ok
-        .export mj_inicial, mj_recargar
+        .export mj_inicial, mj_recargar, guardar_ultimo, cargar_ultimo
         .export fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar, eep_aviso, gg_aplicar, gg_pantalla, gg_aviso
         .import opc_bits
         .import abrir_edfc, dir_buscar, arch_abrir, arch_contiguo, arch_lba, arch_tam, fat_error, pt_err
@@ -188,6 +188,20 @@ gg_pantalla:
         llamar  OVL_GG, 1
 gg_aviso:
         llamar  OVL_GG, 2
+; El último juego (eeprom.s): al lanzar y al encender. Si el overlay no se puede cargar no se guarda / no se recupera.
+; (ovl_rts queda lejos para un bcs: la vuelta con el fallo es el rts de abajo)
+guardar_ultimo:
+        lda     #OVL_EEP
+        jsr     ovl_cargar
+        bcs     ult_rts
+        jmp     OVL_TAB + 3 * 3
+cargar_ultimo:
+        lda     #OVL_EEP
+        jsr     ovl_cargar
+        bcs     ult_rts
+        jmp     OVL_TAB + 3 * 4
+ult_rts:
+        rts
 
 ; El disco FDS pendiente de guardar: sin marca (casi siempre) no se lee el overlay.
 fds_pend:

@@ -17,19 +17,23 @@
 ;
 ; Es el overlay 2 (segmento EEPOVL: overlay.s lo lee de la tarjeta al banco 8, $7000, justo antes de cada llamada; ahí
 ; eep_cargar, eep_volcar y eep_aviso de overlay.s son los trampolines): se llama con el banco 8 en la ventana. Entradas
-; desde $7010: eep_cargar, eep_volcar, eep_aviso.
+; desde $7010: eep_cargar, eep_volcar, eep_aviso, ult_guardar, ult_cargar.
 ;   eep_cargar  (con el RBF del juego ya en el FPGA, antes de saltar) $6E00 -> ventana, y la relee. Acarreo = 1
 ;               (A = L_EEPROM) si no coincide o no está la firma $A5: no se lanza.
 ;   eep_volcar  (al guardar, con la marca de partida pendiente de EEPROM) ventana -> $6E00. Acarreo = 1 (A = 0) si no está
 ;               la firma: la FPGA se recargó (apagado) y la partida de esta sesión se perdió.
 ;   eep_aviso   (al lanzar) «Pulsa RESET antes de apagar» (la ayuda del mensaje 26, en el idioma activo) en la fila de mensajes, 1,5 s con la pantalla encendida.
+;   ult_guardar (al lanzar; guardar_ultimo de overlay.s) la ruta y el cursor del juego que se lanza, en el banco 8 ($6040).
+;   ult_cargar  (al encender; cargar_ultimo) si el banco 8 tiene un último juego válido y su carpeta sigue ahí, lo pone en
+;               la ruta y el cursor. Las dos estaban en principal.s hasta el 2026-12-12 (se movieron para hacer sitio en la ROM).
 
         .setcpu "6502"
         .include "os.inc"
         .include "textos_ids.inc"
 
         .import ppu_dir, cadena, espacio, sin_scroll, txt_ptr
-        .importzp ptr
+        .import ruta_n, abrir_actual, dir_siguiente
+        .importzp ptr, dir_ent, cur_k, cur_k_ok, sel_k, tmp
 
 EEP     = $5400
 EEP_X   = $5500
@@ -43,6 +47,96 @@ FILA_MSJ = $2000 + 26 * 32 + 1    ; la fila de información del menú (principal
         jmp     eep_cargar              ; $7010
         jmp     eep_volcar              ; $7013
         jmp     eep_aviso               ; $7016
+        jmp     ult_guardar             ; $7019
+        jmp     ult_cargar              ; $701C
+
+; ------------------------------------------------------------------------------------------------ último juego
+; En el banco 8 (PRG-RAM con pila, detrás de la marca de partida): "N8UL", la ruta (RUTA_TAM bytes), la k del juego en su
+; carpeta (2) y la suma ($5A + todo). El overlay ya corre con el banco 8 en la ventana.
+ULT = $6040
+ult_guardar:
+        ldx     #3
+@f:     lda     firma_ult,x
+        sta     ULT,x
+        dex
+        bpl     @f
+        lda     #$5A
+        sta     tmp
+        ldx     #0
+@r:     lda     ruta_n,x
+        sta     ULT+4,x
+        clc
+        adc     tmp
+        sta     tmp
+        inx
+        cpx     #RUTA_TAM
+        bne     @r
+        lda     sel_k                   ; el juego: su k en la carpeta
+        sta     ULT+4+RUTA_TAM
+        clc
+        adc     tmp
+        sta     tmp
+        lda     sel_k+1
+        sta     ULT+5+RUTA_TAM
+        clc
+        adc     tmp
+        sta     ULT+6+RUTA_TAM
+        rts
+
+ult_cargar:
+        ldx     #3
+@f:     lda     ULT,x
+        cmp     firma_ult,x
+        bne     @no
+        dex
+        bpl     @f
+        lda     #$5A
+        ldx     #0
+@s:     clc
+        adc     ULT+4,x
+        inx
+        cpx     #RUTA_TAM + 2
+        bne     @s
+        cmp     ULT+6+RUTA_TAM
+        bne     @no
+        lda     ULT+4                   ; profundidad
+        cmp     #PROF + 1
+        bcs     @no
+        ldx     #0
+@c:     lda     ULT+4,x
+        sta     ruta_n,x
+        inx
+        cpx     #RUTA_TAM
+        bne     @c
+        lda     ULT+4+RUTA_TAM
+        sta     cur_k
+        lda     ULT+5+RUTA_TAM
+        sta     cur_k+1
+        lda     #1
+        sta     cur_k_ok
+        lda     ruta_n                  ; la carpeta tiene que seguir siendo una carpeta: su primera entrada es «.»
+        beq     @si
+        jsr     abrir_actual
+        jsr     dir_siguiente
+        bcs     @raiz
+        ldy     #10
+@p:     lda     (dir_ent),y
+        cmp     n_punto,y
+        bne     @raiz
+        dey
+        bpl     @p
+        ldy     #11
+        lda     (dir_ent),y
+        and     #$10
+        beq     @raiz
+@si:    rts
+@raiz:  lda     #0
+        sta     ruta_n
+        sta     cur_k_ok
+@no:    rts
+
+firma_ult:  .byte "N8UL"
+n_punto:    .byte ".          "
 
 eep_cargar:
         ldx     #0

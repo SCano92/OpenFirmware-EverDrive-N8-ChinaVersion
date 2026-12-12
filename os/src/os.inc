@@ -119,3 +119,8 @@ OVL_E_SD    = $F3               ; error de lectura de la tarjeta
         .byte   "N8OV", id, 0, 0, 0, 0
         .res    7
 .endmacro
+
+; La ruta de carpetas del menú (principal.s; el último juego de eeprom.s la guarda entera)
+PROF    = 8                     ; carpetas de profundidad
+NOM     = 20                    ; caracteres del nombre de cada carpeta de la ruta
+RUTA_TAM = 1 + 4 * PROF + PROF + PROF + NOM * PROF      ; ruta_n, ruta_clus, ruta_pag, ruta_fila y ruta_nom, seguidos
