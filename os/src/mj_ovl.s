@@ -56,7 +56,7 @@ mj_n20:     .res 1
 
         .segment "FDSBSS"
 mj_salto:   .res 2              ; sectores del archivo que faltan por saltar hasta el primero que se copia
-mj_n:       .res 2              ; sectores del tramo actual
+mj_n:       .res 3              ; sectores del tramo actual (24 bits: una ROM de 32 MiB seguida pasa de 65535)
 mj_pedido:  .res 1
 mj_ven:     .res 7              ; copia de $5FF9-$5FFF
 
@@ -213,13 +213,18 @@ mj_copiar:
         sta     mj_n
         lda     tr_n+1
         sta     mj_n+1
+        lda     #0
+        sta     mj_n+2
         ldx     fat_desp
         beq     @lba
 @x:     asl     mj_n
         rol     mj_n+1
+        rol     mj_n+2
         dex
         bne     @x
-@lba:   lda     mj_salto                ; ¿el primer sector que se copia está en este tramo?
+@lba:   lda     mj_n+2                  ; más de 65535 sectores: el primero que se copia está aquí seguro
+        bne     @aqui
+        lda     mj_salto                ; ¿el primer sector que se copia está en este tramo?
         cmp     mj_n
         lda     mj_salto+1
         sbc     mj_n+1
@@ -244,14 +249,20 @@ mj_copiar:
         lda     tr_lba+3
         adc     #0
         sta     sd_lba+3
-        sec
+        sec                             ; bloques = sectores del tramo desde ahí (como mucho 65535: con eso basta)
         lda     mj_n
         sbc     mj_salto
         sta     lz_bloques
         lda     mj_n+1
         sbc     mj_salto+1
         sta     lz_bloques+1
-        lda     #0
+        lda     mj_n+2
+        sbc     #0
+        beq     :+
+        lda     #$FF
+        sta     lz_bloques
+        sta     lz_bloques+1
+:       lda     #0
         sta     mj_salto
         sta     mj_salto+1
         jsr     sd_multi_ini
