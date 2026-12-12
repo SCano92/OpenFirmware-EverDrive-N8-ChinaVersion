@@ -27,8 +27,9 @@ el juego; `$5FFF` = trozo cargado.
 
 ## Límites
 
-- La RAM de la CPU se pierde en cada cambio de trozo (el OS la usa para leer la tarjeta). Action 52 no la necesita:
-  cada juego empieza desde cero.
+- La RAM de la CPU se conserva (desde el 111.RBF, también en el 110): arranque.s la guarda en el banco 9 de la PRG-RAM
+  antes de borrarla y mj_ovl.s la devuelve con A, X, Y, P y S del juego. Se pierde lo que haya por debajo de la pila del
+  juego (32 bytes: ahí va el último trozo del salto) y el estado de la PPU (PPUCTRL queda a 0).
 - Se cuenta con que la lectura de otro trozo es la del opcode que sigue al cambio de banco. Si una NMI o IRQ cae justo
   ahí, la secuencia no es esa (muy poco probable; las de Action 52 no coinciden en el simulador).
 - Un trozo tarda lo que 512 KiB de la tarjeta (unos 3 s). Al encender Action 52 hay tres cambios (chip 1, el 0 de la
@@ -40,9 +41,25 @@ Para otro mapper: su módulo da `prg_hi` (bits de la PRG por encima de 512 KiB),
 `N8_RBF_110` de `n8_top.v` con `N8_MAPPER_MJ`, se añade a `mj_on` y al case del selector, y `leer_cabecera` lo acepta.
 Vale para los multijuegos en los que el cambio de trozo va seguido de un salto (lo normal al elegir un juego).
 
+## 111.RBF: COOLBOY (NES 2.0 268, hasta 32 MiB)
+
+- `mapper_coolboy #(.MJ(1))` calcula el banco de 12 bits (Mesen2) y da `prg_hi` (trozo de cada lectura) y `prg_hi8000`
+  (el de $8000). Sus registros se congelan en el modo OS y solo RESET los borra: el OS no repite ninguna escritura.
+- Trozos de 6 bits (reg 144 y `$5FF9`/`$5FFF`).
+- Petición desde la RAM: el lanzador del menú de la ROM lee los gráficos con lecturas de datos desde la RAM, que no pueden
+  volver al OS. `tools/multijuego/unif_a_nes.py` convierte el UNIF a NES 2.0 y parchea el lanzador: antes de leer escribe
+  la vuelta en `$5FF2/$5FF3` y `$5FF1`; la FPGA pasa al modo OS en esa escritura (bit 7 de `$5FF9`, `$5FFD/$5FFE` = la
+  dirección en la RAM) y el lanzador sigue por `JMP ($FFFC)`. El salto al juego es una falta normal.
+- `leer_cabecera` acepta PRG de NES 2.0 de más de 8 bits (byte 9) solo para el 228 (110.RBF) y el 268 (111.RBF).
+- Límite: `tramo_sig` (fat.s) cuenta hasta 65535 clústeres por tramo; con clústeres de 512 bytes una ROM de 32 MiB
+  seguida pasaría de eso (las tarjetas usan 4 KiB o más).
+
 ## Pruebas
 
 - `hdl/sim/tb_multijuego.v` (`make -C hdl sim`).
 - `tools/multijuego/simular_mj.py --rom ACTION52.nes --trabajo DIR`: el OS de verdad (sin la BIOS), la SD con FAT32 y un
   modelo del 110.RBF; abre la ROM desde el menú, sigue el arranque de Action 52 y lanza un juego de cada chip.
 - Prueba F0 (vuelta suave sin RESET): `tools/multijuego/f0/LEEME.md`.
+- `hdl/sim/tb_coolboy_mj.v` (111.RBF) y `tools/multijuego/simular_cb.py --rom POCKET.nes --trabajo DIR` (la ROM ya
+  convertida): lanza juegos del menú de Pocket Games y comprueba la petición desde la RAM, la RAM y los registros
+  devueltos, el salto al juego y que después no hay más vueltas.
