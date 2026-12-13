@@ -530,7 +530,8 @@ c5_x32: ldx     #0
 ; (bancos & (tamaño - 1)). Acarreo = 1 si falla.
 c5_cargar:
         stx     c5_hueco
-        bmi     @chr
+        cmp     #$80                    ; ¿CHR? (bit 7 de la página; stx no toca los indicadores)
+        bcs     @chr
         sta     c5_pagina
         ldx     mj_prg16
         dex
@@ -705,6 +706,8 @@ mjo_recargar:
         bne     :+
         lda     mj_ven+1
         sta     T_STUB + (st_ctrl - stub)
+        lda     #<(st_vb - (st_esp + 1))
+        sta     T_STUB + (st_esp - stub)
 :       lda     mj_ven+4                ; por donde seguía el juego ($8000-$FFFF; en la RAM, tal cual)
         sta     T_STUB + (st_pc - stub)
         lda     mj_ven+5
@@ -793,7 +796,9 @@ st_s = * + 1
 st_p = * + 1
         lda     #0
         pha
-        bit     PPUSTATUS               ; sin VBlank pendiente: la NMI (si el PPUCTRL la enciende) no entra ya
+st_vb:  bit     PPUSTATUS               ; sin VBlank pendiente: la NMI (si el PPUCTRL la enciende) no entra ya; el MMC5
+st_esp = * + 1                          ; espera además al comienzo del VBlank (bpl st_vb): el juego sigue con un
+        bpl     * + 2                   ; fotograma entero por delante y sin otra NMI encima (los demás: bpl +0)
 st_ctrl = * + 1
         lda     #0
         sta     PPUCTRL

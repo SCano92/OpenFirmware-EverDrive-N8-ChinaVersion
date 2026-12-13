@@ -25,7 +25,7 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
   en el hueco 31. Una ROM que cabe entera se refleja con máscara.
 - Página que falta: víctima por reloj sobre los bits de uso, se saca de la tabla, se carga la nueva,
   se actualiza la tabla, se borran los bits de uso y el juego sigue con su RAM, sus registros y su
-  PPUCTRL (el stub, ST_LEN + 4 bytes por debajo de S).
+  PPUCTRL (el stub, ST_LEN + 4 bytes por debajo de S; espera al comienzo del VBlank para que una carga dentro de la NMI no reciba otra NMI encima).
 
 ## Límites
 
