@@ -70,6 +70,8 @@ module n8_os_iface (
 
     // caché de bancos (112.RBF, MMC5 de hasta 1 MiB + 1 MiB; mapper_mmc5.v con CACHE = 1, docs/cache-bancos.md)
     input  wire        mj_cache,    // 1 = el RBF de la caché: la parada la da c_miss
+    input  wire        c_ram,       // 113.RBF: la falta que deja una escritura hecha desde la RAM vuelve a la RAM
+    input  wire        c_miss_a,    // 113.RBF: la ventana de esta dirección tiene su página fuera
     input  wire        c_miss,      // un registro de banco en uso apunta a una página que no está en la SRAM
     input  wire [7:0]  c_req,       // esa página (bit 7 = CHR)
     input  wire [7:0]  c_ref,       // bits de uso del byte cpu_a[3:0] (ventana $5FE0-$5FEB del modo OS)
@@ -196,20 +198,37 @@ module n8_os_iface (
     reg [7:0] ppu_ctrl_j;      // 112: el último PPUCTRL que escribió el juego (el OS lo devuelve: NMI encendida)
     reg [7:0] ppu_mask_j;      // 112: el último PPUMASK que escribió el juego (el OS lo devuelve: la pantalla encendida)
     reg       mj_pend, mj_vuelta, mj_pet;
+    // 113 (c_ram): un lanzador que corre en la RAM elige el banco y lee datos de la ROM; si su página falta, la parada no
+    // puede caer en esas lecturas (son datos, no opcodes). Si a la escritura de banco que deja la falta le sigue una
+    // lectura de la RAM (el opcode siguiente está en la RAM), la FPGA apunta esa dirección (c_rpc) y la página (c_rpag)
+    // y no para todavía (c_rm). Para en la primera lectura de la ROM que sigue a una escritura que no es de la pila (es
+    // un opcode: la escritura es el último ciclo de su instrucción) o en una lectura de una ventana sin su página (su
+    // dato sería basura de todos modos), con $5FFD/$5FFE = c_rpc tal cual (bit 15 = 0): el OS carga la página y vuelve
+    // a la RAM, que repite lo que hizo con la página ya buena. Esa parada puede caer en un dato y no en un opcode: con
+    // c_esp, el $FC y el $FF solo van si las lecturas siguientes son las del JMP ($FFFC) (dirección + 1, + 2); si no, se
+    // anula (c_abort) y la CPU sigue (con basura, que ya lo era).
+    reg       c_ult_rw, c_ult_w, c_rm, c_esp;
+    reg [14:0] c_rpc, c_ea;
+    reg [7:0] c_rpag;
     reg [14:0] mj_wa, mj_pc;
     reg [7:0] mj_wd;
     initial begin
         c_idx = 8'd0; c_wa = 8'd0; c_wd = 8'd0; c_wtog = 1'b0; c_clrtog = 1'b0; ppu_ctrl_j = 8'd0; ppu_mask_j = 8'd0;
         vs_st = 2'd0; mj_trozo = 6'd0; mj_pedido = 8'd0; mj_pend = 1'b0; mj_vuelta = 1'b0; mj_pet = 1'b0;
         mj_wa = 15'd0; mj_pc = 15'd0; mj_wd = 8'd0;
+        c_ult_rw = 1'b0; c_ult_w = 1'b0; c_rm = 1'b0; c_rpc = 15'd0; c_rpag = 8'd0; c_esp = 1'b0; c_ea = 15'd0;
     end
     wire vs_win  = vs_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF0);
-    wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw;
+    wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw && (!c_esp || cpu_a == c_ea + 15'd1);
     // 112: la parada va en la primera lectura de la ROM tras la escritura del registro de banco (la del opcode que sigue),
     // salvo las de los vectores ($FFFA-$FFFF: la NMI o la IRQ que entra antes; la parada llega al opcode del manejador)
     wire vector  = (cpu_a[14:3] == 12'hFFF) && (cpu_a[2:1] != 2'b00);
-    wire mj_falta = mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0) &&
-                    (mj_cache ? (c_miss && !vector) : (mj_hi != mj_trozo));
+    wire c_abort;
+    wire mj_falta = mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0 || c_abort) &&
+                    (mj_cache ? (c_rm ? (c_ult_w || c_miss_a) : (c_miss && !vector)) : (mj_hi != mj_trozo));
+    assign c_abort = c_esp && vs_st[1] && !vs_lee;   // (la lectura que anula puede ser ya otra parada)
+    wire c_rm_ini = c_ram && mj_on && !os_mode && !c_rm && c_ult_rw && c_miss && romsel_n && cpu_rw &&
+                    (cpu_a[14:13] == 2'b00);
     wire mj_pide = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF1);
     wire mj_dir  = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a[14:1] == 14'h2FF9);   // $5FF2/$5FF3
     wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3) || mj_pide;
@@ -246,11 +265,31 @@ module n8_os_iface (
             vs_st <= 2'd2;                                  // el $6C ya se ha servido en esta lectura
         else if (vs_lee)
             vs_st <= vs_st + 2'd1;
+        else if (c_abort)
+            vs_st <= 2'd0;                                  // 113: era un dato, no el JMP ($FFFC)
+        if (map_reset || vs_ret)
+            c_esp <= 1'b0;
+        else if (mj_falta) begin
+            c_esp <= c_rm;
+            c_ea  <= cpu_a;
+        end else if (c_abort)
+            c_esp <= 1'b0;
+        else if (vs_lee)
+            c_ea  <= cpu_a;
 
-        if (mj_cache && !os_mode && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd0)
-            ppu_ctrl_j <= cpu_d;                            // 112: PPUCTRL del juego
-        if (mj_cache && !os_mode && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd1)
+        if (mj_cache && !os_mode && !c_rm && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd0)
+            ppu_ctrl_j <= cpu_d;                            // 112: PPUCTRL del juego (el 113: el de la RAM, si c_rm)
+        if (mj_cache && !os_mode && !c_rm && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd1)
             ppu_mask_j <= cpu_d;                            // 112: PPUMASK del juego
+        c_ult_rw <= mj_on && !os_mode && !romsel_n && wr;   // 113: este ciclo, escritura de banco
+        c_ult_w  <= wr && !(romsel_n && cpu_a[14:8] == 7'h01);   // escritura que no es de la pila
+        if (map_reset || os_mode)
+            c_rm <= 1'b0;
+        else if (c_rm_ini) begin
+            c_rm   <= 1'b1;
+            c_rpc  <= cpu_a;
+            c_rpag <= c_req;
+        end
         if (reg_win && wr && cpu_a[1:0] == 2'd1 && os_mode) begin
             if (reg_sel == R_C_IDX) c_idx <= cpu_d;
             if (reg_sel == R_C_VAL) begin c_wa <= c_idx; c_wd <= cpu_d; c_wtog <= ~c_wtog; c_idx <= c_idx + 8'd1; end
@@ -269,10 +308,10 @@ module n8_os_iface (
             mj_vuelta <= 1'b0;
             mj_pet    <= 1'b0;
         end else if (mj_falta) begin
-            mj_pc     <= cpu_a;
-            mj_pedido <= mj_cache ? c_req : {2'd0, mj_hi};
+            mj_pc     <= c_rm ? c_rpc : cpu_a;
+            mj_pedido <= c_rm ? c_rpag : mj_cache ? c_req : {2'd0, mj_hi};
             mj_vuelta <= 1'b1;
-            mj_pet    <= 1'b0;
+            mj_pet    <= c_rm;
         end else if (mj_pide) begin                         // 111: petición desde la RAM, vuelta al OS ya
             mj_pedido <= {2'd0, mj_hi8000};
             mj_pend   <= 1'b1;
@@ -280,6 +319,8 @@ module n8_os_iface (
             mj_pet    <= 1'b1;
         end else if (vs_ret) begin
             mj_pend   <= mj_vuelta;
+            mj_vuelta <= 1'b0;
+        end else if (c_abort) begin
             mj_vuelta <= 1'b0;
         end else if (reg_win && wr && cpu_a[1:0] == 2'd1 && os_mode && reg_sel == R_MJ_TROZO) begin
             mj_trozo  <= cpu_d[5:0];

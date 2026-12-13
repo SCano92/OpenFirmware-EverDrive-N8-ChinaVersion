@@ -26,6 +26,7 @@
 `ifndef N8_RBF_110
 `ifndef N8_RBF_111
 `ifndef N8_RBF_112
+`ifndef N8_RBF_113
 `define N8_RBF_100
 `define N8_RBF_101
 `define N8_RBF_102
@@ -34,6 +35,7 @@
 `define N8_RBF_105
 `define N8_RBF_106
 `define N8_RBF_254
+`endif
 `endif
 `endif
 `endif
@@ -134,20 +136,29 @@ module n8_top (
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd5);
+`elsif N8_RBF_113
+    assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b0;
+    wire        vs_on = 1'b0;
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd63);
 `else
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
     assign      mj_on = 1'b0;
     assign      mj_rbf = 1'b0;
 `endif
-    // Caché de bancos (112.RBF): el MMC5 dice si a un registro de banco en uso le falta su página (c_miss, c_req) y el OS
+    // Caché de bancos (112.RBF, MMC5; 113.RBF, mapper 63): el mapper dice si a un registro de banco en uso le falta su página (c_miss, c_req) y el OS
     // escribe la tabla (c_wa/c_wd/c_wtog) y lee los bits de uso (c_ref) en el modo OS.
-    wire        mj_cache, c_miss, c_wtog, c_clrtog;
+    wire        mj_cache, c_miss, c_miss_a, c_wtog, c_clrtog;
     wire [7:0]  c_req, c_ref, c_wa, c_wd;
 `ifdef N8_RBF_112
     assign      mj_cache = 1'b1;
+    assign      c_miss_a = 1'b0;
+`elsif N8_RBF_113
+    assign      mj_cache = 1'b1;
 `else
     assign      mj_cache = 1'b0;
+    assign      c_miss_a = 1'b0;
     assign      c_miss = 1'b0;
     assign      c_req = 8'd0;
     assign      c_ref = 8'd0;
@@ -168,6 +179,11 @@ module n8_top (
         .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10),
         .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout),
         .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi), .mj_ext(mj_ext), .mj_hi8000(mj_hi8000),
+        `ifdef N8_RBF_113
+        .c_ram(1'b1), .c_miss_a(c_miss_a),
+`else
+        .c_ram(1'b0), .c_miss_a(1'b0),
+`endif
         .mj_cache(mj_cache), .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref),
         .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog)
     );
@@ -489,6 +505,20 @@ module n8_top (
     assign mj_hi = 6'd0;
     assign mj_hi8000 = 6'd0;
 `endif
+`ifdef N8_RBF_113
+    // 113.RBF: el mapper 63 (Powerful 250-in-1, hasta 4 MiB de PRG) con la caché de bancos (docs/cache-bancos.md).
+    // El latch solo vuelve a cero con RESET (map_reset) y se congela en el modo OS.
+    wire [26:0] bus_063;
+    assign bus_063[26] = 1'b0;
+    mapper_bmc63 m063 (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk), .map_id(mapper_id[7:0]),
+        .prg_a(bus_063[25:17]), .chr_a(bus_063[16:8]), .prg_rom_en(bus_063[7]), .prg_ram_en(bus_063[6]),
+        .prg_wr(bus_063[5]), .chr_en(bus_063[4]), .chr_wr(bus_063[3]), .ciram_en(bus_063[2]),
+        .ciram_a10(bus_063[1]), .irq(bus_063[0]),
+        .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
+        .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
+`endif
 `ifdef N8_RBF_254
     // 254.RBF: Famicom Disk System (BIOS del usuario parcheada por el OS; docs/fds-diseno.md)
     `N8_MAPPER_DS(mapper_fds, m254, bus_254, do_254, doe_254, snd_254)   // con el sonido del FDS (snd_fds.v)
@@ -604,6 +634,9 @@ module n8_top (
 `endif
 `ifdef N8_RBF_111
             12'd268:                           g = bus_268mj;
+`endif
+`ifdef N8_RBF_113
+            8'd63:                             g = bus_063;
 `endif
 `ifdef N8_RBF_254
             8'd254:                            g = bus_254;

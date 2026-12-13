@@ -60,6 +60,11 @@ No va por trozos de 512 KiB sino por páginas (PRG 16 KiB, CHR 8 KiB) con una ta
 [cache-bancos.md](cache-bancos.md). Usa la misma vuelta al OS; el stub ocupa ahora ST_LEN + 4 bytes bajo S
 (restaura también el PPUCTRL del juego).
 
+## 113.RBF: mapper 63 (Powerful 250-in-1, hasta 4 MiB)
+
+La misma caché que el 112, solo PRG (páginas de 16 KiB), y la parada para los lanzadores que corren en la RAM: ver
+[cache-bancos.md](cache-bancos.md). La ROM va tal cual, sin convertir.
+
 ## Pruebas
 
 - `hdl/sim/tb_multijuego.v` (`make -C hdl sim`).
