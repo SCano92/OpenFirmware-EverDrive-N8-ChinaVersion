@@ -706,6 +706,8 @@ mjo_recargar:
         bne     :+
         lda     mj_ven+1
         sta     T_STUB + (st_ctrl - stub)
+        lda     mj_ven+2
+        sta     T_STUB + (st_mask - stub)
         lda     #<(st_vb - (st_esp + 1))
         sta     T_STUB + (st_esp - stub)
 :       lda     mj_ven+4                ; por donde seguía el juego ($8000-$FFFF; en la RAM, tal cual)
@@ -799,6 +801,9 @@ st_p = * + 1
 st_vb:  bit     PPUSTATUS               ; sin VBlank pendiente: la NMI (si el PPUCTRL la enciende) no entra ya; el MMC5
 st_esp = * + 1                          ; espera además al comienzo del VBlank (bpl st_vb): el juego sigue con un
         bpl     * + 2                   ; fotograma entero por delante y sin otra NMI encima (los demás: bpl +0)
+st_mask = * + 1                         ; el MMC5: su PPUMASK ($5FFB); los demás, 0 como hasta ahora
+        lda     #0
+        sta     PPUMASK
 st_ctrl = * + 1
         lda     #0
         sta     PPUCTRL

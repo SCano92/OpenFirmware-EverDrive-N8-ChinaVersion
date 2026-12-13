@@ -14,10 +14,12 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
 - Un registro *en uso* (según los modos PRG/CHR y el sprite 8×16) cuya página no está levanta
   `c_miss`; la siguiente lectura de ROM (salvo los vectores $FFFA-$FFFF) hace la vuelta al OS como el
   110/111: `JMP ($FFFC)`, se guarda la RAM en el banco 9 y el OS carga la página.
-- Ventana del OS: $5FF9 = página pedida (bit 7 = CHR), $5FFA = último PPUCTRL del juego,
+- Ventana del OS: $5FF9 = página pedida (bit 7 = CHR), $5FFA = último PPUCTRL del juego, $5FFB = último PPUMASK,
   $5FFD/$5FFE = PC, $5FE0-$5FEB = bits de uso (4 bytes PRG, 8 CHR).
 - Registros del OS: 145 = índice de la tabla, 146 = valor (escribe y avanza), 147 = borra los bits de uso.
 - En modo OS los registros del MMC5 quedan congelados.
+- Con sprites de 8x8, como el MMC5 real, se usa el último juego de registros CHR escrito (A o B), y la caché mira
+  ese juego (Super Street Fighter 3 cambia el B a mitad de pantalla). El 103.RBF sigue usando siempre A.
 
 ## El OS (os/src/mj_ovl.s)
 
@@ -29,7 +31,7 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
 
 ## Límites
 
-- Cada carga es una pausa de ~0,5 s con la pantalla en negro (PPUMASK queda a 0 hasta la NMI del juego).
+- Cada carga es una pausa de ~0,5 s con la pantalla en negro; al volver, el OS repone el PPUCTRL y el PPUMASK del juego.
 - No hay PRG modo 0 (32 KiB), ExRAM modo 1 ni split de CHR por la caché.
 
 ## Pruebas

@@ -194,11 +194,12 @@ module n8_os_iface (
     reg [7:0] mj_pedido;
     reg [7:0] c_idx;
     reg [7:0] ppu_ctrl_j;      // 112: el último PPUCTRL que escribió el juego (el OS lo devuelve: NMI encendida)
+    reg [7:0] ppu_mask_j;      // 112: el último PPUMASK que escribió el juego (el OS lo devuelve: la pantalla encendida)
     reg       mj_pend, mj_vuelta, mj_pet;
     reg [14:0] mj_wa, mj_pc;
     reg [7:0] mj_wd;
     initial begin
-        c_idx = 8'd0; c_wa = 8'd0; c_wd = 8'd0; c_wtog = 1'b0; c_clrtog = 1'b0; ppu_ctrl_j = 8'd0;
+        c_idx = 8'd0; c_wa = 8'd0; c_wd = 8'd0; c_wtog = 1'b0; c_clrtog = 1'b0; ppu_ctrl_j = 8'd0; ppu_mask_j = 8'd0;
         vs_st = 2'd0; mj_trozo = 6'd0; mj_pedido = 8'd0; mj_pend = 1'b0; mj_vuelta = 1'b0; mj_pet = 1'b0;
         mj_wa = 15'd0; mj_pc = 15'd0; mj_wd = 8'd0;
     end
@@ -220,7 +221,7 @@ module n8_os_iface (
             3'd0: mj_dato = mj_pend ? 8'h4D : 8'h00;
             3'd1: mj_dato = mj_cache ? mj_pedido : {mj_pet, 1'b0, mj_pedido[5:0]};
             3'd2: mj_dato = mj_cache ? ppu_ctrl_j : mj_wa[7:0];
-            3'd3: mj_dato = {1'b1, mj_wa[14:8]};
+            3'd3: mj_dato = mj_cache ? ppu_mask_j : {1'b1, mj_wa[14:8]};
             3'd4: mj_dato = mj_wd;
             3'd5: mj_dato = mj_pc[7:0];
             3'd6: mj_dato = {!mj_pet, mj_pc[14:8]};
@@ -248,6 +249,8 @@ module n8_os_iface (
 
         if (mj_cache && !os_mode && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd0)
             ppu_ctrl_j <= cpu_d;                            // 112: PPUCTRL del juego
+        if (mj_cache && !os_mode && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd1)
+            ppu_mask_j <= cpu_d;                            // 112: PPUMASK del juego
         if (reg_win && wr && cpu_a[1:0] == 2'd1 && os_mode) begin
             if (reg_sel == R_C_IDX) c_idx <= cpu_d;
             if (reg_sel == R_C_VAL) begin c_wa <= c_idx; c_wd <= cpu_d; c_wtog <= ~c_wtog; c_idx <= c_idx + 8'd1; end

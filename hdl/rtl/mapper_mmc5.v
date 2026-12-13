@@ -288,12 +288,14 @@ module mapper_mmc5 #(parameter CACHE = 0) (
     // ------------------------------------------------------------ banca CHR
     wire [2:0] s = ppu_a[12:10];
     reg [9:0] cbk;
-    wire use_b = sprite8x16 && (in_frame ? (fetch_index<32 || fetch_index>=40) : last_bg);
+    // 8x16: sprites con A y fondo con B. 8x8: como el MMC5 real, el último juego escrito (A o B) para todo; sin la
+    // caché (103.RBF) sigue siempre con A, como hasta ahora.
+    wire use_b = sprite8x16 ? (in_frame ? (fetch_index<32 || fetch_index>=40) : last_bg) : (CACHE != 0 && last_bg);
 
     wire [9:0] ca [0:7];               // con la caché, valores físicos (cc_*); sin ella, los registros
     wire [9:0] cb [0:3];
     always @(*) begin
-        // juego de registros: en 8x8 siempre A; en 8x16, sprites=A, fondo=B (simplificado con last_bg)
+        // juego de registros: use_b (arriba)
         // tamaño CHR: elige qué registro y cuántos bits bajos pasan de ppu_a
         case (chr_mode)
             2'd0: cbk = ca[7];                                // 8K
@@ -410,6 +412,8 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             end
         end
         // registros en uso con los modos de ahora
+        wire con_a = sprite8x16 || !last_bg;
+        wire con_b = sprite8x16 || last_bg;
         reg [15:0] usado;
         always @(*) begin
             usado = 16'd0;
@@ -417,12 +421,13 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             usado[1] = (prg_mode != 2'd0);
             usado[2] = prg_mode[1];
             usado[3] = 1'b1;
+            // A con sprites de 8x16 o si el último juego escrito es A; B con 8x16 o si es B (use_b)
             case (chr_mode)
-                2'd0: begin usado[11] = 1'b1; usado[15] = sprite8x16; end
-                2'd1: begin usado[7] = 1'b1; usado[11] = 1'b1; usado[15] = sprite8x16; end
-                2'd2: begin usado[5] = 1'b1; usado[7] = 1'b1; usado[9] = 1'b1; usado[11] = 1'b1;
-                            usado[13] = sprite8x16; usado[15] = sprite8x16; end
-                default: begin usado[11:4] = 8'hFF; usado[15:12] = {4{sprite8x16}}; end
+                2'd0: begin usado[11] = con_a; usado[15] = con_b; end
+                2'd1: begin usado[7] = con_a; usado[11] = con_a; usado[15] = con_b; end
+                2'd2: begin usado[5] = con_a; usado[7] = con_a; usado[9] = con_a; usado[11] = con_a;
+                            usado[13] = con_b; usado[15] = con_b; end
+                default: begin usado[11:4] = {8{con_a}}; usado[15:12] = {4{con_b}}; end
             endcase
         end
         wire vale = t_q[7] || ram_d;
