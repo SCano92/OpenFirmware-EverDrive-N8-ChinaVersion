@@ -1636,7 +1636,7 @@ info_tick:
         lda     #0
         sta     info_borrar
         sta     info_ocul
-        ldx     #FILA_INFO
+@vac:   ldx     #FILA_INFO
         jsr     fila_dst
         jsr     fila_blanca
         jmp     subir_info
@@ -1644,11 +1644,8 @@ info_tick:
         lda     info_ocul               ; la información lleva 3 s (180 fotogramas) a la vista: se borra
         beq     @cnt2
         dec     info_ocul
-        bne     @fin
-        ldx     #FILA_INFO
-        jsr     fila_dst
-        jsr     fila_blanca
-        jmp     subir_info
+        beq     @vac
+        rts
 @cnt2:  lda     info_cnt
         beq     @fin
         dec     info_cnt
