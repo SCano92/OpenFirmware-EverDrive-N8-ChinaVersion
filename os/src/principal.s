@@ -1652,8 +1652,7 @@ info_tick:
         bne     @fin
         jmp     mostrar_info
 @mov:   lda     #0
-        sta     esc_act                 ; (y el nombre deja de desplazarse)
-        sta     info_ocul
+        sta     esc_act                 ; (y el nombre deja de desplazarse; info_ocul se pone a 0 al vaciar la fila: info_borrar)
         jsr     quitar_ayuda            ; el error (y su ayuda) se van al mover el cursor
         lda     pagina
         sta     info_pag
