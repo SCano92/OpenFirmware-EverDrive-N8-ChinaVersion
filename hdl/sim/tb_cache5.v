@@ -5,7 +5,8 @@
 //     la página en $5FF9, el PPUCTRL del juego en $5FFA y por dónde seguía en $5FFD/$5FFE; no en los vectores;
 //   - en el modo OS los registros del MMC5 no cambian; al volver, con la página cargada, se lee del hueco nuevo;
 //   - los bits de uso ($5FE0-$5FEB) y su borrado (reg 147);
-//   - un registro que no se usa con el modo de ahora no para; CHR en modo 1 KiB con $5130; RESET.
+//   - un registro que no se usa con el modo de ahora no para; CHR en modo 1 KiB con $5130; RESET;
+//   - con sprites de 8x8 se usa el último juego escrito (A o B); el PPUMASK del juego en $5FFB.
 // Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_112).
 `timescale 1ns/1ps
 
@@ -123,6 +124,26 @@ module tb_cache5;
         expect_chr(14'h0410, 19'h18010, "CHR: $5121 = página 32 -> hueco 12 (KiB 96)");
         expect_chr(14'h0010, 19'h0E810, "CHR: $5120 no ha cambiado");
         check(dut.os_mode == 0, "CHR: sin parada tras cargarla");
+
+        // ---------------------------------------------------------------- 8x8: el último juego escrito (A o B); PPUMASK
+        cpu_write(16'h2000, 8'h88);                         // sprites de 8x8
+        cpu_write(16'h2001, 8'h1E);                         // PPUMASK del juego
+        cpu_write(16'h5130, 8'h01);
+        cpu_write(16'h5128, 8'h40);                         // juego B: banco 320 = página 40, que no está; en 8x8, B se usa
+        parada(16'hE400, "8x8: el último escrito es B: parada");
+        ventana(1, 8'hA8, "8x8: página 40 (bit 7)");
+        ventana(2, 8'h88, "8x8: PPUCTRL del juego en $5FFA");
+        ventana(3, 8'h1E, "PPUMASK del juego en $5FFB");
+        tabla(8'd168, 8'h8D);                               // CHR 40 -> hueco 13
+        os_reg(8'd144, 8'd0);
+        arrancar;
+        cpu_read(16'h0000);
+        expect_chr(14'h0010, 19'h1A010, "8x8: con B el último, todo con B (página 40 -> hueco 13)");
+        check(dut.os_mode == 0, "8x8: sin parada tras cargarla");
+        cpu_write(16'h5130, 8'h00);
+        cpu_write(16'h5120, 8'h52);                         // vuelve a A
+        cpu_read(16'h0000);
+        expect_chr(14'h0010, 19'h0E810, "8x8: con A el último, todo con A");
 
         // ---------------------------------------------------------------- sacar una página de la tabla
         os_reg(8'd145, 8'd0);                               // (en el juego no se escribe)

@@ -102,8 +102,7 @@ mjo_inicial:
         sta     mj_n20
         lda     #1
         sta     mj_ok
-        lda     mj_mapper
-        cmp     #5
+        jsr     c5_es                   ; con la caché (112, 113)
         bne     :+
         jmp     c5_inicial
 :       lda     mj_chr8                 ; CHR-RAM (el COOLBOY): nada que copiar
@@ -337,8 +336,17 @@ mj_copiar:
 mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
         bne     @tam
-        ldx     #112
+        ldx     #113                    ; el 63 (Powerful 250-in-1): hasta 255 páginas de 16 KiB, CHR-RAM, con la caché
         lda     l_mapper
+        cmp     #63
+        bne     @m5
+        lda     l_n20
+        and     #$0F
+        ora     l_prg_hi
+        ora     l_chr8
+        bne     @tam
+        beq     @g
+@m5:    ldx     #112
         cmp     #5
         bne     @mj
         lda     l_n20
@@ -377,6 +385,42 @@ mjo_validar:
         sec
         rts
 
+; ---------------------------------------------------------------------------------------------------- 113: el 63
+; La PRG (CHR-RAM): los primeros 512 KiB (páginas 0-31) en los huecos 0-31; la tabla, 0-31 en su hueco y el resto fuera.
+c63_inicial:
+        lda     #0
+        sta     c5_mano
+        sta     c5_mano+1
+        jsr     mj_trozo
+        bcc     :+
+        jmp     mj_err
+:       lda     #0
+        jsr     c5_indice
+        sta     c5_i
+@t:     lda     c5_i
+        cmp     #32
+        bcs     @f
+        ora     #$80
+        bne     @w
+@f:     lda     #0
+@w:     ldx     c5_i
+        cpx     #32
+        bcs     :+
+        pha
+        txa
+        sta     c5_pag,x
+        pla
+:       jsr     c5_tabla
+        inc     c5_i
+        bne     @t
+        lda     #REG_C_REF              ; sin bits de uso
+        sta     REG_SEL
+        sta     REG_DAT
+        lda     #32                     ; el reg 132 tapa lo que cabe en la SRAM
+        sta     l_prg16
+        clc
+        rts
+
 ; ---------------------------------------------------------------------------------------------------- 112: caché
 ; A = valor de la tabla, al índice siguiente (el índice avanza solo)
 c5_tabla:
@@ -390,8 +434,19 @@ c5_indice:
         sta     REG_DAT
         rts
 
+; Z = 1 si el juego va con la caché: el MMC5 (112.RBF) o el 63 (113.RBF)
+c5_es:  lda     mj_mapper
+        cmp     #5
+        beq     :+
+        cmp     #63
+:       rts
+
 c5_inicial:
-        lda     #$FF                    ; ningún hueco con página que sacar
+        lda     mj_mapper               ; el 63: solo PRG (aparte)
+        cmp     #63
+        bne     :+
+        jmp     c63_inicial
+:       lda     #$FF                    ; ningún hueco con página que sacar
         ldx     #95
 @v:     sta     c5_pag,x
         dex
@@ -530,13 +585,17 @@ c5_x32: ldx     #0
 ; (bancos & (tamaño - 1)). Acarreo = 1 si falla.
 c5_cargar:
         stx     c5_hueco
-        bmi     @chr
-        sta     c5_pagina
-        ldx     mj_prg16
-        dex
-        txa
-        and     c5_pagina
-        jsr     c5_x32                  ; sector = página x 32
+        ldx     mj_mapper               ; el 63: todo PRG (páginas 0-255)
+        cpx     #63
+        beq     @prg
+        cmp     #$80                    ; ¿CHR? (bit 7 de la página; stx no toca los indicadores)
+        bcs     @chr
+@prg:   sta     c5_pagina               ; página mod prg16 (el 63: 192 páginas, no es potencia de 2)
+@mod:   cmp     mj_prg16
+        bcc     :+
+        sbc     mj_prg16
+        bcs     @mod
+:       jsr     c5_x32                  ; sector = página x 32
         jsr     mj_nada
         lda     #$40                    ; 16 KiB
         sta     prg_rest+1
@@ -596,7 +655,10 @@ c5_falta:
         bpl     @r
         lda     #96                     ; como mucho dos vueltas del reloj
         sta     c5_vueltas
-        ldy     #0                      ; Y = 0 PRG, 1 CHR
+        ldy     #0                      ; Y = 0 PRG, 1 CHR (el 63: siempre PRG)
+        lda     mj_mapper
+        cmp     #63
+        beq     @busca
         lda     mj_ven
         bpl     @busca
         iny
@@ -669,10 +731,9 @@ mjo_recargar:
         sta     mj_ven,x
         dex
         bpl     @v
-        lda     mj_mapper
-        cmp     #5
+        jsr     c5_es
         bne     @trozo
-        jsr     c5_falta                ; 112: la página que falta
+        jsr     c5_falta                ; 112 y 113: la página que falta
         bcc     @sigue
         rts
 @trozo: lda     mj_ven                  ; el trozo pedido (bit 7: pedido desde la RAM)
@@ -700,11 +761,14 @@ mjo_recargar:
         sta     T_STUB + (st_dir - stub) + 1
         lda     mj_ven+3
         sta     T_STUB + (st_dato - stub)
-@ctrl:  lda     mj_mapper               ; el MMC5 (112.RBF): su PPUCTRL ($5FFA; con la NMI); los demás, 0 como hasta ahora
-        cmp     #5
-        bne     :+
+@ctrl:  jsr     c5_es                   ; con la caché (112, 113): su PPUCTRL ($5FFA; con la NMI) y su PPUMASK; los
+        bne     :+                      ; demás, 0 como hasta ahora
         lda     mj_ven+1
         sta     T_STUB + (st_ctrl - stub)
+        lda     mj_ven+2
+        sta     T_STUB + (st_mask - stub)
+        lda     #<(st_vb - (st_esp + 1))
+        sta     T_STUB + (st_esp - stub)
 :       lda     mj_ven+4                ; por donde seguía el juego ($8000-$FFFF; en la RAM, tal cual)
         sta     T_STUB + (st_pc - stub)
         lda     mj_ven+5
@@ -793,7 +857,12 @@ st_s = * + 1
 st_p = * + 1
         lda     #0
         pha
-        bit     PPUSTATUS               ; sin VBlank pendiente: la NMI (si el PPUCTRL la enciende) no entra ya
+st_vb:  bit     PPUSTATUS               ; sin VBlank pendiente: la NMI (si el PPUCTRL la enciende) no entra ya; el MMC5
+st_esp = * + 1                          ; espera además al comienzo del VBlank (bpl st_vb): el juego sigue con un
+        bpl     * + 2                   ; fotograma entero por delante y sin otra NMI encima (los demás: bpl +0)
+st_mask = * + 1                         ; el MMC5: su PPUMASK ($5FFB); los demás, 0 como hasta ahora
+        lda     #0
+        sta     PPUMASK
 st_ctrl = * + 1
         lda     #0
         sta     PPUCTRL
