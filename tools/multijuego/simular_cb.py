@@ -184,7 +184,8 @@ def comprobar(c, texto):
     print(('bien ' if c else 'FALLO') + '  ' + texto, flush=True)
 
 m = N8(bytes(0x4000), SD(img.read_bytes()))
-m.prgram[0x14000:0x20000] = pathlib.Path(a.os).read_bytes()
+osbin = pathlib.Path(a.os).read_bytes()
+m.prgram[0x20000 - len(osbin):0x20000] = osbin
 m.cpld[9] = 1
 m.cpu.reset()
 m.correr(2_500_000, nmi_cada=9000)

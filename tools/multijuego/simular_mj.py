@@ -119,7 +119,7 @@ def comprobar(c, texto):
     print(('bien ' if c else 'FALLO') + '  ' + texto)
 
 m = N8(bytes(0x4000), SD(img.read_bytes()))
-m.prgram[0x14000:0x20000] = osbin                 # como la deja la BIOS (el archivo acaba en 0x1FFFF)
+m.prgram[0x20000 - len(osbin):0x20000] = osbin                 # como la deja la BIOS (el archivo acaba en 0x1FFFF)
 m.cpld[9] = 1
 m.cpu.reset()
 m.correr(2_500_000, nmi_cada=9000)
