@@ -73,6 +73,7 @@ l_sin_partida: .res 1           ; 1 = sin partida (modo banco con !ram=XX): ni s
 l_rbf:      .res 1
 l_prg16:    .res 1
 l_chr8:     .res 1
+l_cram:     .res 1              ; reg 133 con CHR-RAM: $80 | máscara de bancos de 8 KiB (NES 2.0, byte 11); $FF = sin declarar (como el v13)
 l_cfg:      .res 1
 l_trainer:  .res 1
 l_grande:   .res 1              ; ROM grande: el RBF del multijuego (mj_ovl.s): 110 (mapper 228), 111 (268) o 112 (MMC5 con más
@@ -100,19 +101,27 @@ nombre_rbf: .res 11
 .endmacro
 
 ; X = registro del FPGA, A = valor.
-; A = número de bancos  ->  A = máscara de bits para la FPGA: la potencia de 2 por encima, menos 1 (0 bancos: $FF).
-; La FPGA usa el registro como máscara: con un tamaño que no es potencia de 2 (p. ej. 160 KB de CHR = 20 bancos ->
-; 19 = %10011) salían bancos equivocados (Mario Adventure: pantalla negra). Con 31 los bancos 0-19 son los de la ROM.
+; A = número de bancos (1-255) -> A = máscara de dirección: la potencia de 2 siguiente menos 1. Con tamaños que no son potencia
+; de 2 (Mario Adventure: 160 KiB de CHR = 20 bancos) la máscara tamaño - 1 (%10011) plegaría los bancos 4-7 sobre los 0-3;
+; así queda %11111 y el juego, que solo pide bancos que existen, los ve todos. No toca X. Usa y0.
 mascara:
         sec
         sbc     #1
-        sta     n_lo                    ; (libre aquí: ya se ha copiado todo)
-        lda     #0
-@m:     cmp     n_lo
-        bcs     fpga_reg                ; (sigue en fpga_reg: se escribe en el registro X)
-        sec
-        rol
-        bne     @m
+        sta     y0
+        lsr
+        ora     y0
+        sta     y0
+        lsr
+        lsr
+        ora     y0
+        sta     y0
+        lsr
+        lsr
+        lsr
+        lsr
+        ora     y0
+        rts
+
 fpga_reg:
         stx     REG_SEL
         sta     REG_DAT
@@ -133,6 +142,8 @@ lanzar:
         lda     dir_idx
         sta     l_ent+4
         jsr     partida_nombre          ; con dir_ent y el nombre largo de la ROM, antes de leer nada más
+        lda     #$FF                    ; CHR-RAM sin tamaño declarado (leer_cabecera lo pone con NES 2.0)
+        sta     l_cram
         lda     #0
         sta     l_error
         sta     fat_error
@@ -490,10 +501,16 @@ lanzar:
         sta     l_vista
         ldx     #REG_PRG_TAM
         lda     l_prg16
-        jsr     mascara                 ; (y fpga_reg)
+        jsr     mascara
+        jsr     fpga_reg
         ldx     #REG_CHR_TAM
-        lda     l_chr8                  ; CHR-RAM (0 bancos): $FF = bit 7 y máscara abierta, como el v13
-        jsr     mascara                 ; (y fpga_reg)
+        lda     l_chr8
+        bne     @rom_chr
+        lda     l_cram                  ; CHR-RAM: bit 7 y la máscara ($FF = abierta, como el v13; NES 2.0: 16 KiB = $81)
+        bne     @chr
+@rom_chr:
+        jsr     mascara
+@chr:   jsr     fpga_reg
         ldx     #REG_MAP_CFG
         lda     l_cfg
         jsr     fpga_reg
@@ -675,6 +692,15 @@ leer_cabecera:
         inc     l_grande
 @n20:   lda     sector+8
         sta     l_n20
+        ldx     sector+11               ; CHR-RAM de 64 << n bytes: máscara de bancos de 8 KiB = 2^(n-7) - 1 (n <= 7: 0;
+        lda     #0                      ; el nibble alto, CHR-NVRAM, casi nunca está)
+:       cpx     #8
+        bcc     @cr
+        rol                             ; (C = 1 tras el CPX)
+        dex
+        bne     :-
+@cr:    ora     #$80
+        sta     l_cram
         jmp     @alto
 @ines:  cmp     #0
         bne     @ya

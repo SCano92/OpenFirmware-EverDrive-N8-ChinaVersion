@@ -21,8 +21,9 @@ module tb_reset_largo;
         .map_reset(map_reset), .prg_a(prg_a), .prg_rom_en(prg_rom_en), .prg_ram_en(prg_ram_en), .prg_wr(prg_wr),
         .chr_a(chr_a), .chr_en(chr_en), .chr_wr(chr_wr), .ciram_en(ciram_en), .ciram_a10(ciram_a10));
     defparam dut.LONG_IDLE = 28'd4000;
-    defparam dut.RAFAGA    = 27'd2000;
-    defparam dut.RESET_MIN = 28'd200;
+    defparam dut.RAFAGA    = 28'd2000;
+    defparam dut.RESET_MIN = 28'd150;
+    defparam dut.DOBLE     = 28'd2500;               // 50 us: una parada seguida así cuenta dos resets
     defparam dut.CORRE_MIN = 22'd500;              // 10 us: M2 corriendo menos que esto con RESET pulsado es un roce              // 4 us: las paradas más cortas son rebotes del botón
 
     integer fails = 0;
@@ -54,6 +55,11 @@ module tb_reset_largo;
             for (i = 0; i < 3; i = i + 1) begin m2 = 0; #3000; correr(2); end
             reset(10_000);
         end
+    endtask
+    // un reset del kit Lava 2.3 a escala: 60 us con M2 corriendo 1 us cada 15 us
+    task lava23;
+        integer i;
+        begin for (i = 0; i < 4; i = i + 1) begin m2 = 0; #15_000; correr(2); end correr(2); end
     endtask
     // arranca un juego (mapper 0) con el reg 136 = largo
     task jugar(input largo);
@@ -90,7 +96,7 @@ module tb_reset_largo;
         m2 = 0; #40_000; correr(2); m2 = 0; #20_000; correr(2); m2 = 0; #30_000; correr(4);
         check(os_mode, "RESET mantenido con roces (40 + 20 + 30 us > LONG_IDLE): vuelve al menú");
         jugar(1);
-        m2 = 0; #40_000; correr(30); m2 = 0; #50_000; correr(4);
+        m2 = 0; #40_000; correr(30); m2 = 0; #45_000; correr(4);
         check(!os_mode, "dos pulsaciones separadas por M2 corriendo más de CORRE_MIN: no se suman (sigue el juego)");
         correr(30); reset(90_000);                      // (al menú para la prueba siguiente)
         check(os_mode, "y un RESET largo después sí vuelve al menú");
@@ -129,6 +135,52 @@ module tb_reset_largo;
         reset(10_000); correr(30);
         reset(10_000); correr(30);
         check(!os_mode, "lanzar justo tras volver al menú: dos resets no son ráfaga (el del menú no cuenta)");
+
+        correr(30); reset(90_000);                      // (al menú)
+        // ---- kit Lava 2.3: resets largos (60 us < LONG_IDLE) con roces dentro (M2 corre 1 us cada 15 us, como el CIC de
+        //      la NES), separados 30 us (> CORRE_MIN, < RAFAGA): cada uno cuenta una sola vez y tres vuelven al menú
+        jugar(1);
+        lava23;
+        check(!os_mode, "Lava 2.3: un reset largo con roces es un solo reset (sigue el juego)");
+        correr(54);                                     // ~30 us
+        lava23;
+        check(!os_mode, "Lava 2.3: el segundo tampoco sale");
+        correr(54);
+        lava23;
+        check(os_mode, "Lava 2.3: el tercero vuelve al menú");
+        // y con 50 us entre ellos (> RAFAGA) no es ráfaga
+        jugar(1);
+        lava23; correr(90); lava23; correr(90); lava23;
+        check(!os_mode, "Lava 2.3 con más de RAFAGA entre resets: sigue el juego");
+
+        correr(30); reset(90_000);                      // (al menú)
+        // ---- parada larga (DOBLE): cuenta dos resets; con el kit Lava 2.3 en la Famicom (2,18 s seguidos, a escala 60 us)
+        jugar(1);
+        reset(60_000);                                  // 60 us > DOBLE (50 us), < LONG_IDLE (80 us): dos resets
+        check(!os_mode, "una parada de DOBLE: sigue el juego (van dos)");
+        correr(54);
+        reset(10_000);
+        check(os_mode, "y el siguiente reset es el tercero: al menú");
+        // ---- kit Lava 2.3 en la NES (a escala): paradas cortas (6 us) al pulsar y al soltar, separadas 30 us
+        jugar(1);
+        reset(6_000); correr(54);
+        check(!os_mode, "Lava 2.3 NES: el pulsar reinicia el juego");
+        reset(6_000); correr(54);
+        check(!os_mode, "Lava 2.3 NES: el soltar tampoco sale");
+        reset(6_000);
+        check(os_mode, "Lava 2.3 NES: el pulsar del segundo reset vuelve al menú");
+        // ---- kit Lava 2.3 en la NES con paradas muy cortas (3,5 us, como las < 0,16 ms medidas): también cuentan
+        jugar(1);
+        reset(3_500); correr(54); reset(3_500); correr(54);
+        check(!os_mode, "Lava 2.3 NES, paradas de 3,5 us: dos resets, sigue el juego");
+        reset(3_500);
+        check(os_mode, "Lava 2.3 NES, paradas de 3,5 us: el tercero vuelve al menú");
+        // ---- una parada de menos de DOBLE cuenta solo una
+        jugar(1);
+        reset(40_000); correr(54); reset(40_000);
+        check(!os_mode, "dos paradas de menos de DOBLE: dos resets, sigue el juego");
+        correr(54); reset(10_000);
+        check(os_mode, "y el tercero, al menú");
 
         if (fails == 0) $display("tb_reset_largo: TODO BIEN");
         else $display("tb_reset_largo: %0d FALLOS", fails);
