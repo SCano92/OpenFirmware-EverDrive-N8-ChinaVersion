@@ -26,7 +26,7 @@
         .import opc_bits
         .importzp nombre, src, ptr
 
-TRAB    = $D580                 ; la zona de trabajo (n8os.cfg: TRAB)
+TRAB    = $D5C0                 ; la zona de trabajo (n8os.cfg: TRAB)
 
         .segment "ZEROPAGE"
 idi_n:      .res 1              ; idioma que se carga

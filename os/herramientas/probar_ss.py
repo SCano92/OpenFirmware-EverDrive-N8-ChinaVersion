@@ -214,7 +214,7 @@ comprobar(not fsck(m), f'fsck.fat sin avisos tras crear la carpeta y el archivo 
 lba = int.from_bytes(r[5:9], 'little')
 comprobar(bytes(m.sd.img[lba * 512:(lba + 192) * 512]) == sst, f'el sector apuntado ({lba}) es el principio del .sst, contiguo')
 res = etiquetas['__SSRES_RUN__'] & 0x7FFF
-comprobar(m.prgram[0x18000 | res] == 0xA9, 'el residente está en la zona de trabajo ($D580)')
+comprobar(m.prgram[0x18000 | res] == 0xA9, 'el residente está en la zona de trabajo ($D5C0)')
 if a.volcar:
     v = pathlib.Path(a.volcar)
     v.mkdir(parents=True, exist_ok=True)

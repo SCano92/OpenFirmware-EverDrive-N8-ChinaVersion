@@ -7,7 +7,7 @@
 ;   1. busca o crea EDFC/STATES/<juego>.sst (el nombre de la partida, partida.s, con la extensión .sst; la carpeta se crea si
 ;      falta), contiguo, de 96 KiB = 4 ranuras de 24 KiB (la fase 1 usa la primera); con clústeres de 64 KiB, de 64 KiB. Lo
 ;      apunta en el banco 8 (SS_REG). Si no se puede, el estado se queda solo en la PRG-RAM (bancos 9-11) hasta volver al menú.
-;   2. copia el código residente (segmento SSRES) a la zona de trabajo de la imagen del OS ($D580; la rehace el menú al
+;   2. copia el código residente (segmento SSRES) a la zona de trabajo de la imagen del OS ($D5C0; la rehace el menú al
 ;      volver): así puede cambiar el banco de la ventana $6000 mientras corre;
 ;   3. escribe el sondeo y el programa de salida en la M4K de la FPGA ($4200, $4300) y activa el gancho (reg 144 = 1). Si la
 ;      FPGA no tiene el motor (hdl/rtl/ss_motor.v: firma $A5 en $43E7), no se activa nada.
@@ -540,7 +540,7 @@ salida_fin:
 invalidar:
         jmp     r_invalidar
 
-; ================================================================================================ residente ($D580)
+; ================================================================================================ residente ($D5C0)
         .segment "SSRES"
 
 r_invalidar:
@@ -1151,4 +1151,4 @@ sc_5a:      .res 1
 sc_5b:      .res 1
 
 ; Al lanzar, antes de copiar el residente, aquí se guardan pt_nom..pt_fin (partida.s), que la búsqueda del archivo pisa.
-GUARDA = $D580 + $0F80 - $300
+GUARDA = $D5C0 + $0F40 - $300
