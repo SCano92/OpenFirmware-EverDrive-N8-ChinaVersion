@@ -24,7 +24,7 @@
 ; de cada una y la página 63 de la PRG (la de $5117 = $FF al encender) en el hueco 31. Cuando al juego le falta una
 ; página, la FPGA lo para y mj_recargar (c5_falta) elige un hueco con un reloj (se salta los que tienen el bit de uso
 ; encendido: $5FE0-$5FEB), saca de la tabla la página que había, copia la nueva y sigue el juego con su PPUCTRL ($5FFA).
-; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111 o 112 (l_grande), o L_TAM.
+; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 112, 113 o 114 (l_grande), o L_TAM.
 ;
 ; El trozo k empieza en el byte 16 + k x 512 KiB del archivo (sector k x 1024, tras los 16 de la cabecera) y la CHR en
 ; el 16 + PRG (sector PRG / 512): se busca el sector recorriendo los tramos de clústeres y se copia con `bloque` de
@@ -332,7 +332,8 @@ mj_copiar:
 ; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
 ; 512 KiB). Acarreo = 0 y l_grande = el RBF que la juega; acarreo = 1 y A = L_TAM si ninguno.
 ;   112: el MMC5 (iNES o NES 2.0 sin mapper alto) de hasta 1 MiB de PRG y 1 MiB de CHR
-;   110: el 228 (iNES); 111: el 268 (NES 2.0); los dos con 512 KiB de CHR como mucho
+;   110: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
+;   desde la RAM, como el COOLBOY); los tres con 512 KiB de CHR como mucho
 mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
         bne     @tam
@@ -366,6 +367,9 @@ mjo_validar:
         ldx     #110
         lda     l_mapper
         cmp     #228
+        beq     @g8
+        ldx     #114                    ; el 45 (GA23C: Mario Party de 2 MiB y similares)
+        cmp     #45
         beq     @g8
         ldx     #111
         cmp     #12
@@ -738,7 +742,17 @@ mjo_recargar:
         rts
 @trozo: lda     mj_ven                  ; el trozo pedido (bit 7: pedido desde la RAM)
         and     #$3F
-        jsr     mj_trozo
+        ldx     mj_mapper               ; 114.RBF (el 45): el menú parcheado pide desde la RAM el trozo de cada juego,
+        cpx     #45                     ; también el que ya está en la SRAM: entonces solo el reg 144 (borra lo
+        bne     @copia                  ; pendiente), sin copiarlo otra vez
+        cmp     mj_ven+6                ; ($5FFF: el trozo cargado)
+        bne     @copia
+        sta     mj_pedido
+        ldx     #REG_TROZO
+        stx     REG_SEL
+        sta     REG_DAT
+        jmp     @sigue
+@copia: jsr     mj_trozo
         bcc     @sigue
 @mal:   rts
 @sigue: ldx     #REG_MAPPER_HI          ; el submapper y el mapper alto (la vuelta los borra); el reg 131, al final

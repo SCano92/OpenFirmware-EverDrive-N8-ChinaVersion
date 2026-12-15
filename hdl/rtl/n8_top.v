@@ -27,6 +27,7 @@
 `ifndef N8_RBF_111
 `ifndef N8_RBF_112
 `ifndef N8_RBF_113
+`ifndef N8_RBF_114
 `ifndef N8_RBF_120
 `define N8_RBF_100
 `define N8_RBF_101
@@ -53,9 +54,10 @@
 `endif
 `endif
 `endif
+`endif
 
 // N8_SS: el motor de los save states (ss_motor.v) va en los RBF de juegos (100-106) y en el del FDS (254); no en los del
-// reproductor NSF (107-109), los de multijuego (110-113), el de prueba de los save states (120; el 110 del autor) ni el
+// reproductor NSF (107-109), los de multijuego (110-114), el de prueba de los save states (120; el 110 del autor) ni el
 // del OS (255). Sin macro de RBF (simulación) va también. Va antes del bloque del 112, que define N8_RBF_103 (el MMC5
 // con la caché no lleva el motor: no cabría con él).
 `ifdef N8_RBF_100
@@ -175,6 +177,13 @@ module n8_top (
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd63);
+`elsif N8_RBF_114
+    // 114.RBF: el mapper 45 (GA23C, multijuegos MMC3 como el Mario Party de 2 MiB) de más de 512 KiB, como el 111: la
+    // petición desde la RAM (el menú salta a los juegos por JMP ($FFFC) desde la RAM) y los registros congelados.
+    assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b1;
+    wire        vs_on = 1'b0;
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd45);
 `else
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
@@ -558,6 +567,21 @@ module n8_top (
         .congelar(os_mode), .prg_hi(hi_268mj), .prg_hi8000(hi8000_268mj) );
     assign mj_hi = hi_268mj;
     assign mj_hi8000 = hi8000_268mj;
+`elsif N8_RBF_114
+    // 114.RBF: multijuego del mapper 45 de más de 512 KiB (el 45 normal sigue en el 102.RBF). Los registros solo vuelven
+    // a su valor de encendido con RESET (map_reset) y se congelan en el modo OS (docs/multijuego.md).
+    wire [26:0] bus_045mj;
+    wire [5:0]  hi_045mj, hi8000_045mj;
+    assign bus_045mj[26] = 1'b0;
+    mapper_45mj m045mj (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk), .map_id(mapper_id[7:0]),
+        .prg_a(bus_045mj[25:17]), .chr_a(bus_045mj[16:8]), .prg_rom_en(bus_045mj[7]), .prg_ram_en(bus_045mj[6]),
+        .prg_wr(bus_045mj[5]), .chr_en(bus_045mj[4]), .chr_wr(bus_045mj[3]), .ciram_en(bus_045mj[2]),
+        .ciram_a10(bus_045mj[1]), .irq(bus_045mj[0]),
+        .congelar(os_mode), .prg_hi(hi_045mj), .prg_hi8000(hi8000_045mj) );
+    assign mj_hi = hi_045mj;
+    assign mj_hi8000 = hi8000_045mj;
 `else
     assign mj_hi = 6'd0;
     assign mj_hi8000 = 6'd0;
@@ -707,6 +731,9 @@ module n8_top (
 `endif
 `ifdef N8_RBF_111
             12'd268:                           g = bus_268mj;
+`endif
+`ifdef N8_RBF_114
+            12'd45:                            g = bus_045mj;
 `endif
 `ifdef N8_RBF_113
             8'd63:                             g = bus_063;

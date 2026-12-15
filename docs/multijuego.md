@@ -65,6 +65,20 @@ No va por trozos de 512 KiB sino por páginas (PRG 16 KiB, CHR 8 KiB) con una ta
 La misma caché que el 112, solo PRG (páginas de 16 KiB), y la parada para los lanzadores que corren en la RAM: ver
 [cache-bancos.md](cache-bancos.md). La ROM va tal cual, sin convertir.
 
+## 114.RBF: mapper 45 (GA23C, multijuegos MMC3 como el Mario Party de 2 MiB)
+
+- `mapper_45mj` (núcleo MMC3 del COOLBOY y los registros R0-R3 del 45 de `mapper_mmc3.v`): página de PRG de 8 bits
+  (hasta 2 MiB), `prg_hi` = sus bits 7-6 y `prg_hi8000`, el de $8000. Registros congelados en el modo OS y vueltos al
+  encendido (R2 = $0F) solo con RESET, como el 111. La máscara de CHR sigue a FCEUX: R2 = 0 es sin máscara (el Mario 3
+  del Mario Party la usa así; el 45 normal del 102 la deja en 0). CHR de 512 KiB como mucho (bit 8 de la página = R2 D4).
+  Con R3 D6 (bloqueo), `$6000-$7FFF` es PRG-RAM (se lee siempre, como FCEUX).
+- El menú copia un lanzador a la RAM ($0600) que salta al juego por `JMP ($FFFC)`: la lectura del vector es de datos.
+  `tools/multijuego/m45_a_nes.py` parchea la copia para que antes pida el trozo de $8000 desde la RAM (`$5FF2/$5FF3` =
+  $0648 y `$5FF1`), ajusta R1 de la tabla de juegos al tamaño de la PRG (1 MiB: $C0 -> $40) y corta la CHR a 512 KiB si
+  ningún juego usa lo de encima. `mj_recargar` no copia otra vez el trozo pedido si ya es el cargado (solo con el 45).
+- `mj_validar` manda al 114 el 45 de iNES (o NES 2.0 sin mapper alto) con más de 512 KiB de PRG y 512 KiB de CHR como
+  mucho.
+
 ## Pruebas
 
 - `hdl/sim/tb_multijuego.v` (`make -C hdl sim`).
@@ -74,3 +88,6 @@ La misma caché que el 112, solo PRG (páginas de 16 KiB), y la parada para los 
 - `hdl/sim/tb_coolboy_mj.v` (111.RBF) y `tools/multijuego/simular_cb.py --rom POCKET.nes --trabajo DIR` (la ROM ya
   convertida): lanza juegos del menú de Pocket Games y comprueba la petición desde la RAM, la RAM y los registros
   devueltos, el salto al juego y que después no hay más vueltas.
+- `hdl/sim/tb_m45_mj.v` (114.RBF) y `tools/multijuego/simular_m45.py --rom MARIO_PARTY_114.nes --trabajo DIR` (la ROM ya
+  convertida con `m45_a_nes.py`): lanza los seis juegos del menú y comprueba la petición desde la RAM, la RAM y los
+  registros devueltos, el trozo en la SRAM (sin copiarlo otra vez si ya estaba) y que el juego corre sin más vueltas.
