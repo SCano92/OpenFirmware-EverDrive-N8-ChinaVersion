@@ -692,6 +692,8 @@ leer_cabecera:
         inc     l_grande
 @n20:   lda     sector+8
         sta     l_n20
+        and     #$0F                    ; mappers 256 en adelante (COOLBOY 268: hasta 256 KiB de CHR-RAM aunque la
+        bne     @alto                   ; cabecera diga 8 KiB): CHR-RAM sin máscara ($FF), como antes de la v1.3.0
         ldx     sector+11               ; CHR-RAM de 64 << n bytes: máscara de bancos de 8 KiB = 2^(n-7) - 1 (n <= 7: 0;
         lda     #0                      ; el nibble alto, CHR-NVRAM, casi nunca está)
 :       cpx     #8
