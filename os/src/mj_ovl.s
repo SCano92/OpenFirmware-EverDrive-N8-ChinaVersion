@@ -25,7 +25,9 @@
 ; de cada una y la página 63 de la PRG (la de $5117 = $FF al encender) en el hueco 31. Cuando al juego le falta una
 ; página, la FPGA lo para y mj_recargar (c5_falta) elige un hueco con un reloj (se salta los que tienen el bit de uso
 ; encendido: $5FE0-$5FEB), saca de la tabla la página que había, copia la nueva y sigue el juego con su PPUCTRL ($5FFA).
-; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 112, 113, 114, 115 o 116 (l_grande), o L_TAM.
+; Desde la 1.3.0.43 el MMC5 grande va al 117.RBF (CACHE = 2): la PRG en páginas de 8 KiB (64 huecos), y el contenido de la
+; caché se guarda en EDFC/SAVE/<juego>.sc5 para empezar con él la vez siguiente (c5_inicial5, c5_perfil_abrir/grabar).
+; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 113, 114, 115, 116 o 117 (l_grande), o L_TAM.
 ;
 ; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
 ; 160-in-1 (submapper 3, JX9003B) copia sus gráficos desde un lanzador en la RAM que cambia de banco (rutina $0300) y lee
@@ -46,6 +48,9 @@
         .export mj_ok
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
         .import l_grande, l_trainer, l_cfg
+        .import pt_buscar, crear, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
+        .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
+        .importzp clus, sd_lba, pp
         .import u_es, u_pd, u_ps, u_cd, u_cs, tz
         .import e_a, e_x, e_y, e_s, e_p
         .importzp lz_dst, lz_bloques, l_mapper, l_n20
@@ -67,7 +72,7 @@ T_VEC     = $D672               ; y su dirección
 REG_C_IDX = 145                 ; FPGA (112.RBF): índice de la tabla de la caché
 REG_C_VAL = 146                 ; dato (bit 7 = cargada, bits 5-0 = hueco); el índice avanza solo
 REG_C_REF = 147                 ; borrar los bits de uso
-C5_REF    = $5FE0               ; los bits de uso (12 bytes: 4 de PRG y 8 de CHR), modo OS
+C5_REF    = $5FE0               ; los bits de uso (16 bytes; 117: 8 de PRG y 8 de CHR), modo OS
 
         .segment "ESTADO"
 mj_ok:      .res 1              ; 1 = lo de abajo es del último multijuego lanzado
@@ -82,7 +87,8 @@ m45_chr8:   .res 1              ; 114: la CHR de la cabecera (bancos de 8 KiB; c
 m45_mitad:  .res 1              ; 114: la mitad de la CHR que está en la SRAM CHR (0 = la de abajo, 1 = la de encima)
 m45_r2:     .res 1              ; 114 (lanzador general): dirección de R2 en la RAM del juego (0 = no se sabe)
 m45_pp:     .res 1              ; 114 (lanzador general): página de la RAM del lanzador (0 = no hay arreglo general)
-c5_pag:     .res 96             ; 112: la página de cada hueco (0-31 PRG, 32-95 CHR con el bit 7; $FF = ninguna que sacar)
+c5_pag:     .res 128            ; la página de cada hueco: 63, 162, 176, 0-31 PRG; 117 (MMC5), 0-63 PRG y 64-127 CHR con el
+                                ; bit 7 ($FF = ninguna que sacar)
 c5_mano:    .res 2              ; 112: el siguiente hueco del reloj (PRG, CHR)
 c176_lo:    .res 1              ; 115, el 160-in-1: la primera página de la ventana del juego elegido
 c176_n:     .res 1              ; y cuántas (0 = aún no se sabe: el reloj puede sacar cualquiera)
@@ -94,7 +100,9 @@ mj_salto:   .res 2              ; sectores del archivo que faltan por saltar has
 mj_n:       .res 3              ; sectores del tramo actual (24 bits: una ROM de 32 MiB seguida pasa de 65535)
 mj_pedido:  .res 1
 mj_ven:     .res 7              ; copia de $5FF9-$5FFF
-c5_ref:     .res 12             ; copia de los bits de uso
+c5_ref:     .res 16             ; copia de los bits de uso
+c5_k:       .res 1              ; c5_meter: c5_y, más 2 con el MMC5
+pf_guarda:  .res 14             ; c5_perfil_abrir: pt_lba .. pt_sect_nueva
 c5_pagina:  .res 1
 c5_hueco:   .res 1
 c5_bit:     .res 1
@@ -997,7 +1005,7 @@ mjo_validar:
         ora     l_prg16
         bne     @tam
         beq     @g
-@m5:    ldx     #112
+@m5:    ldx     #117                    ; el MMC5 grande: 117.RBF (páginas de PRG de 8 KiB; el 112 ya no se usa)
         cmp     #5
         bne     @mj
         lda     l_n20
@@ -1200,23 +1208,34 @@ c5_inicial:
 :       cmp     #63
         beq     :+
         cmp     #162                    ; el 162: como el 63 (páginas 0-31; el encendido es el banco 2, páginas 4-5)
-        bne     :++
+        bne     c5_inicial5
 :       jmp     c63_inicial
-:       lda     #$FF                    ; ningún hueco con página que sacar
-        ldx     #95
-@v:     sta     c5_pag,x
-        dex
-        bpl     @v
+
+; ---- 117.RBF (el MMC5 de más de 512 KiB de PRG o de CHR): páginas de PRG de 8 KiB (64 huecos) y de CHR de 8 KiB (64).
+; c5_pag: 0-63 = la página de PRG de cada hueco, 64-127 = la de CHR con el bit 7 ($FF = ninguna). Sin perfil, la PRG
+; 0-62 y la última (la de $5117 = $FF al encender) en el hueco 63, y la CHR 0-63; con perfil (EDFC/SAVE/<juego>.sc5, el
+; contenido de la caché la última vez: c5_perfil_abrir), lo que diga. Una PRG o una CHR que cabe entera (512 KiB o
+; menos) se copia de una vez y su tabla la refleja con máscara; lo que no cabe se copia hueco a hueco.
+c5_inicial5:
         lda     #0
         sta     c5_mano
         sta     c5_mano+1
-        ; ---- CHR: los primeros 512 KiB en los huecos 0-63
+        ldx     #63                     ; c5_pag por defecto
+@d:     txa
+        sta     c5_pag,x
+        ora     #$80
+        sta     c5_pag+64,x
+        dex
+        bpl     @d
+        jsr     c5_ultima
+        sta     c5_pag+63
+        jsr     c5_perfil_abrir         ; (si falla, sin perfil: no se guarda nada)
+        ; ---- CHR que cabe: de una vez (en los huecos 0-63)
         lda     mj_chr8
-        beq     @prg
+        beq     @prg                    ; CHR-RAM
         cmp     #65
-        bcc     :+
-        lda     #64
-:       sta     c5_i                    ; bancos de 8 KiB que se copian
+        bcs     @prg
+        sta     c5_i                    ; bancos de 8 KiB que se copian
         lda     mj_prg16                ; desde el sector PRG / 512 = prg16 x 32
         jsr     c5_x32
         jsr     mj_nada
@@ -1232,83 +1251,79 @@ c5_inicial:
         sta     banco_chr
         jsr     tramo_chr
         jsr     mj_copiar
-        bcc     @prg
+        bcc     :+
         jmp     mj_err
-        ; ---- PRG: los primeros 512 KiB (trozo 0) y, si hay más, la página 63 en el hueco 31
-@prg:   lda     #0
+:
+        ; ---- PRG que cabe: el trozo 0
+@prg:   lda     mj_prg16
+        cmp     #33
+        bcs     @hueco
+        lda     #0
         jsr     mj_trozo
         bcc     :+
         jmp     mj_err
-:       lda     mj_prg16
-        cmp     #33
-        bcc     @tabla
-        lda     #63
-        ldx     #31
+:
+        ; ---- lo que no cabe, hueco a hueco: la PRG (0-63) si no cabe, la CHR (64-127) si no cabe
+@hueco: lda     #0
+        sta     c5_i
+@h:     ldx     c5_i
+        jsr     c5_grande               ; Z = 0 si la mitad de c5_i no cabe
+        beq     @hs
+        ldx     c5_i
+        lda     c5_pag,x
+        cmp     #$FF
+        beq     @hs
+        pha
+        txa
+        and     #63
+        tax
+        pla
         jsr     c5_cargar
         bcc     :+
         jmp     mj_err
-:       ldx     #30
-@pp:    txa
-        sta     c5_pag,x
-        dex
-        bpl     @pp
-        lda     #63
-        sta     c5_pag+31
-        ; ---- la tabla: PRG 0-63
-@tabla: lda     #0
-        jsr     c5_indice
-        sta     c5_i
-@tp:    lda     mj_prg16
-        cmp     #33
-        bcs     @tpg
-        sec                             ; cabe entera: página & (bancos - 1), siempre cargada
-        sbc     #1
-        and     c5_i
-        ora     #$80
-        bne     @tpw
-@tpg:   lda     c5_i                    ; grande: 0-30 en su hueco, 63 en el 31, el resto fuera
-        cmp     #31
-        bcc     @tpi
-        cmp     #63
-        bne     @tp0
-        lda     #$9F
-        bne     @tpw
-@tp0:   lda     #0
-        beq     @tpw
-@tpi:   ora     #$80
-@tpw:   jsr     c5_tabla
-        inc     c5_i
-        lda     c5_i
-        cmp     #64
-        bne     @tp
-        ; ---- la tabla: CHR 0-127
-        lda     #128
-        jsr     c5_indice
+:
+@hs:    inc     c5_i
+        bpl     @h
+        ; ---- la tabla: 0-127 PRG, 128-255 CHR; lo que cabe, con máscara; lo que no, solo lo cargado (abajo)
         lda     #0
+        jsr     c5_indice
         sta     c5_i
-@tc:    lda     mj_chr8
-        beq     @tcr
-        cmp     #65
-        bcs     @tcg
-        sec                             ; cabe entera
+@t:     ldx     c5_i
+        jsr     c5_grande
+        bne     @t0                     ; no cabe: fuera (abajo se ponen las que hay)
+        lda     mj_chr8                 ; CHR-RAM: los huecos 0-63
+        ldx     c5_i
+        bpl     :+
+        tay
+        bne     :++
+        lda     #64
+        bne     :++
+:       lda     mj_prg16                ; PRG: bancos de 8 KiB = prg16 x 2
+        asl
+:       sec                             ; cabe entera: página & (bancos - 1), siempre cargada
         sbc     #1
         and     c5_i
         ora     #$80
-        bne     @tcw
-@tcr:   lda     c5_i                    ; CHR-RAM: los huecos 0-63
+        bne     @tw
+@t0:    lda     #0
+@tw:    jsr     c5_tabla
+        inc     c5_i
+        bne     @t
+        ldx     #0                      ; las cargadas hueco a hueco: tabla[página] = $80 + hueco
+@tc:    stx     c5_i
+        jsr     c5_grande
+        beq     @tn
+        ldx     c5_i
+        lda     c5_pag,x
+        cmp     #$FF
+        beq     @tn
+        jsr     c5_indice
+        lda     c5_i
         and     #63
         ora     #$80
-        bne     @tcw
-@tcg:   ldx     c5_i                    ; grande: 0-63 en su hueco, el resto fuera
-        txa
-        cmp     #64
-        bcs     @tc0
-        ora     #$80
-        sta     c5_pag+32,x
-        bne     @tcw
-@tc0:   lda     #0
-@tcw:   jsr     c5_tabla
-        inc     c5_i
+        jsr     c5_tabla
+@tn:    ldx     c5_i
+        inx
         bpl     @tc
         lda     #REG_C_REF              ; sin bits de uso
         sta     REG_SEL
@@ -1325,11 +1340,204 @@ c5_inicial:
         sta     l_chr8
 :       clc
         rts
+@err:   jmp     mj_err
 
-; mj_salto = A x 32 (A < 128)
-c5_x32: ldx     #0
-        stx     mj_salto+1
-        ldx     #5
+; X = sitio en c5_pag (0-127): Z = 0 si es de la mitad que no cabe en la SRAM (PRG de más de 512 KiB, o CHR-ROM de más)
+c5_grande:
+        txa
+        bmi     @c
+        lda     mj_prg16
+        cmp     #33
+        bcs     @no
+@si:    lda     #0
+        rts
+@c:     lda     mj_chr8
+        cmp     #65
+        bcc     @si
+@no:    lda     #1
+        rts
+
+; A = la última página de PRG de 8 KiB (prg16 x 2 - 1)
+c5_ultima:
+        lda     mj_prg16
+        asl
+        sec
+        sbc     #1
+        rts
+
+; ---------------------------------------------------------------------------------------------------- 117: el perfil
+; EDFC/SAVE/<juego>.sc5 (el nombre de la partida, partida.s, con la extensión .sc5), un sector: +0 "N8C5", +4 prg16,
+; +5 chr8, +16 c5_pag (128). Lo abre (o lo crea) c5_perfil_abrir al lanzar y deja su sector en el banco 8 (PERFIL); cada
+; página que falta (c5_falta) lo reescribe con lo que hay ahora en la caché (c5_perfil_grabar). Al volver a lanzar el
+; juego, la caché empieza con lo que tenía (sin las paradas del principio). Los datos de la partida del juego (pt_lba ..
+; pt_sect_nueva) y la extensión se guardan y se reponen: la partida con pila sigue siendo la suya.
+PERFIL    = $6278               ; banco 8 (con pila, en el hueco libre entre N8GT y N8GG): +0 = $C5 si +1..+4 = el sector
+PF_GUARDA = 14                  ; pt_lba (4), pt_idx (1), pt_clus (4), pt_tam (4) y pt_sect_nueva (1), seguidos
+
+c5_perfil_abrir:
+        lda     #0
+        sta     PERFIL
+        sta     pt_eep
+        ldx     #PF_GUARDA - 1
+:       lda     pt_lba,x
+        sta     pf_guarda,x
+        dex
+        bpl     :-
+        ldy     #'C'
+        ldx     #'5'
+        jsr     pf_ext
+        jsr     pt_buscar
+        bcc     :+
+        jmp     @fin
+:
+        lda     pt_hallada
+        bne     @hay
+        lda     pt_col                  ; el 8.3 inventado es de otro: sin perfil
+        beq     :+
+        jmp     @fin
+:
+        lda     #1
+        sta     pt_sect_nueva
+        jsr     crear
+        bcs     @fin
+        jmp     @pc                     ; (crear deja el primer clúster en pt_clus; clus ya es otro)
+@hay:   lda     pt_tam+3                ; al menos un sector
+        ora     pt_tam+2
+        bne     :+
+        lda     pt_tam+1
+        cmp     #2
+        bcc     @fin
+:
+@pc:    ldx     #3
+:       lda     pt_clus,x
+        sta     clus,x
+        dex
+        bpl     :-
+@lba:   lda     clus                    ; un clúster de verdad (no el 0 de un archivo vacío)
+        ora     clus+1
+        ora     clus+2
+        ora     clus+3
+        beq     @fin
+        jsr     clus_a_lba
+        ldx     #3
+:       lda     dir_lba,x
+        sta     PERFIL+1,x
+        sta     sd_lba,x
+        dex
+        bpl     :-
+        lda     #$C5
+        sta     PERFIL
+        jsr     leer_sector             ; el perfil: si es de esta ROM (firma y tamaños), a c5_pag
+        bcs     @fin
+        ldx     #3
+:       lda     sector,x
+        cmp     pf_firma,x
+        bne     @fin
+        dex
+        bpl     :-
+        lda     sector+4
+        cmp     mj_prg16
+        bne     @fin
+        lda     sector+5
+        cmp     mj_chr8
+        bne     @fin
+        jsr     c5_ultima               ; la última página siempre en el hueco 63 (los vectores no paran)
+        sta     c5_i
+        ldx     #127
+@c:     lda     sector+16,x
+        cpx     #63
+        bcs     :+
+        cmp     c5_i
+        bne     :+
+        lda     #$FF
+:       sta     c5_pag,x
+        dex
+        bpl     @c
+        lda     c5_i
+        sta     c5_pag+63
+@fin:   ldx     #PF_GUARDA - 1          ; la partida del juego, como estaba
+:       lda     pf_guarda,x
+        sta     pt_lba,x
+        dex
+        bpl     :-
+        ldy     #'R'
+        ldx     #'M'
+; pt_corto y pt_nom con la extensión .sY X («srm» de partida_nombre, o «sc5»)
+pf_ext: sty     pt_corto+9
+        stx     pt_corto+10
+        lda     pt_lfn
+        beq     @r
+        txa
+        pha
+        tya
+        ora     #$20                    ; en minúsculas
+        pha
+        lda     pt_len                  ; los dos últimos caracteres del nombre largo
+        sec
+        sbc     #2
+        asl
+        tax                             ; (pt_nom < 512 bytes: X = 2 x carácter, con el acarreo al byte alto)
+        lda     #0
+        rol
+        tay
+        txa
+        clc
+        adc     #<pt_nom
+        sta     pp
+        tya
+        adc     #>pt_nom
+        sta     pp+1
+        ldy     #0
+        pla
+        sta     (pp),y
+        ldy     #2
+        pla
+        cmp     #'A'
+        bcc     :+
+        ora     #$20
+:       sta     (pp),y
+@r:     rts
+
+; Escribe el perfil (si se abrió al lanzar) con la caché de ahora. Usa `sector`.
+c5_perfil_grabar:
+        lda     PERFIL
+        cmp     #$C5
+        bne     @r
+        ldx     #0
+        txa
+:       sta     sector,x
+        sta     sector+256,x
+        inx
+        bne     :-
+        ldx     #3
+:       lda     pf_firma,x
+        sta     sector,x
+        lda     PERFIL+1,x
+        sta     sd_lba,x
+        dex
+        bpl     :-
+        lda     mj_prg16
+        sta     sector+4
+        lda     mj_chr8
+        sta     sector+5
+        ldx     #127
+:       lda     c5_pag,x
+        sta     sector+16,x
+        dex
+        bpl     :-
+        jsr     grabar_sector
+@r:     rts
+
+pf_firma:   .byte "N8C5"
+
+; mj_salto = A x 16 (c5_x16) o A x 32 (c5_x32) (A < 128)
+c5_x16: ldx     #4
+        .byte   $2C                     ; (BIT abs: se salta el ldx #5)
+c5_x32: ldx     #5
+        pha
+        lda     #0
+        sta     mj_salto+1
+        pla
 @x:     asl
         rol     mj_salto+1
         dex
@@ -1351,6 +1559,9 @@ c5_cargar:
         cmp     #$80                    ; ¿CHR? (bit 7 de la página; stx no toca los indicadores)
         bcs     @chr
 @prg:   sta     c5_pagina               ; página mod prg16 (el 63: 192 páginas, no es potencia de 2; 4 MiB: 256, todas)
+        ldx     mj_mapper               ; el MMC5 (117): páginas de 8 KiB
+        cpx     #5
+        beq     @p8
         ldx     mj_prg16+1
         bne     :+
 @mod:   cmp     mj_prg16
@@ -1363,7 +1574,7 @@ c5_cargar:
         sta     prg_rest+1
         lda     c5_hueco                ; bancos de 2 KiB: hueco x 8
         asl
-        asl
+@x4:    asl
         asl
         sta     banco_prg
         ldx     #REG_PRG
@@ -1384,6 +1595,20 @@ c5_cargar:
         jsr     c176_parche
         clc
 :       rts
+@p8:    lda     mj_prg16                ; página mod prg8 (prg16 x 2: hasta 128)
+        asl
+        sta     mj_n
+        lda     c5_pagina
+:       cmp     mj_n
+        bcc     :+
+        sbc     mj_n
+        bcs     :-
+:       jsr     c5_x16                  ; sector = página x 16
+        jsr     mj_nada
+        lda     #$20                    ; 8 KiB
+        sta     prg_rest+1
+        lda     c5_hueco                ; bancos de 2 KiB: hueco x 4
+        jmp     @x4
 @chr:   and     #$7F                    ; sector = prg16 x 32 + página x 16
         sta     c5_pagina
         ldx     mj_chr8
@@ -1420,7 +1645,7 @@ c5_cargar:
 ; La página que falta ($5FF9, ya en mj_ven): un hueco con el reloj, fuera de la tabla lo que había, la copia y la tabla.
 ; Acarreo = 1 si falla.
 c5_falta:
-        ldx     #11                     ; los bits de uso
+        ldx     #15                     ; los bits de uso
 @r:     lda     C5_REF,x
         sta     c5_ref,x
         dex
@@ -1443,6 +1668,11 @@ c5_falta:
 @prg:   lda     mj_ven
         jsr     c5_meter
         bcs     @fin
+        lda     mj_mapper               ; el MMC5 (117): el perfil con la caché de ahora (si falla, da igual)
+        cmp     #5
+        bne     :+
+        jsr     c5_perfil_grabar
+:
         lda     #REG_C_REF              ; bits de uso a cero
         sta     REG_SEL
         sta     REG_DAT
@@ -1457,8 +1687,16 @@ c5_falta:
 c5_meter:
         sta     c5_pide
         sty     c5_y
-        ldx     #31                     ; la PRG: ¿ya está? (el 160-in-1, al cargar su ventana)
-        tya
+        tya                             ; c5_k: Y, más 2 con el MMC5 (117: 64 huecos de PRG; tablas c5_mask/roff/poff)
+        ldx     mj_mapper
+        cpx     #5
+        bne     :+
+        ora     #2
+:       sta     c5_k
+        tax
+        lda     c5_mask,x               ; la PRG: ¿ya está? (el 160-in-1, al cargar su ventana)
+        tax
+        lda     c5_y
         bne     @no
 @ya:    lda     c5_pag,x
         cmp     c5_pide
@@ -1467,16 +1705,18 @@ c5_meter:
         rts
 :       dex
         bpl     @ya
-@no:    lda     #96                     ; como mucho dos vueltas del reloj
+@no:    lda     #128                    ; como mucho dos vueltas del reloj
         sta     c5_vueltas
 @busca: ldy     c5_y
         lda     c5_mano,y               ; el hueco candidato
         sta     c5_hueco
         clc                             ; la manecilla avanza
         adc     #1
-        and     c5_mask,y
+        ldx     c5_k
+        and     c5_mask,x
         sta     c5_mano,y
-        lda     c5_hueco                ; su bit de uso: byte (4 x Y) + hueco / 8, bit hueco & 7
+        ldy     c5_k                    ; (desde aquí, Y = c5_k)
+        lda     c5_hueco                ; su bit de uso: byte c5_roff + hueco / 8, bit hueco & 7
         and     #7
         tax
         lda     bits,x
@@ -1491,7 +1731,7 @@ c5_meter:
         lda     c5_ref,x
         and     c5_bit
         bne     @otro
-        tya                             ; la ventana del juego (160-in-1; c176_n = 0 en los demás): se queda
+        tya                             ; la ventana del juego (160-in-1; c176_n = 0 en los demás): se queda (c5_k = 0: la PRG de 32 huecos)
         bne     @libre
         ldx     c5_hueco
         lda     c5_pag,x
@@ -1596,9 +1836,9 @@ c176_ventana:
 @f:     rts
 c176_tam: .byte 16, 8, 1, 2             ; páginas de la ventana en los modos 1-4 (256, 128, 16 y 32 KiB)
 
-c5_mask: .byte 31, 63
-c5_roff: .byte 0, 4
-c5_poff: .byte 0, 32
+c5_mask: .byte 31, 63, 63, 63           ; por c5_k: PRG y CHR (63, 162, 176) y PRG y CHR del MMC5 (117)
+c5_roff: .byte 0, 4, 0, 8
+c5_poff: .byte 0, 32, 0, 64
 bits:    .byte 1, 2, 4, 8, 16, 32, 64, 128
 
 ; ---------------------------------------------------------------------------------------------------- mj_recargar

@@ -34,6 +34,31 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
 - Cada carga es una pausa de ~0,5 s con la pantalla en negro; al volver, el OS repone el PPUCTRL y el PPUMASK del juego.
 - No hay PRG modo 0 (32 KiB), ExRAM modo 1 ni split de CHR por la caché.
 
+## 117.RBF: el MMC5 con la PRG en páginas de 8 KiB (1.3.0.43)
+
+Desde la 1.3.0.43 el OS manda los MMC5 de más de 512 KiB al **117.RBF** en lugar del 112 (que sigue en el repositorio).
+Es el mismo `mapper_mmc5.v` con `CACHE = 2` (macro `N8_RBF_117`, que además define `N8_RBF_112`):
+
+- **Por qué.** Super Mario Bros. Crossover (1 MiB + 1 MiB, PRG en modo 3) cambia el banco de $A000 decenas de veces por
+  cuadro: con cada héroe usa 53-61 bancos de 8 KiB, que en páginas de 16 KiB son 35-41 y no caben en los 32 huecos del 112
+  (la caché no paraba de cargar). En páginas de 8 KiB caben en los 64 huecos.
+- **Tabla:** índices 0-127 = PRG en páginas de 8 KiB, 128-255 = CHR en páginas de 8 KiB (como el 112); valor = bit 7
+  cargada + hueco de 6 bits.
+- **Valores físicos por ventana de la CPU** ($8000, $A000, $C000, $E000), no por registro: cada ventana lleva su banco de
+  8 KiB según el modo (en las de 16 y 32 KiB, el registro con A13/A14). Valen los cuatro modos PRG, el 0 incluido; las
+  cuatro ventanas están siempre en uso (las de RAM no paran).
+- **Bits de uso:** $5FE0-$5FE7 los 64 huecos de PRG, $5FE8-$5FEF los 64 de CHR.
+- **El OS** (`c5_inicial5`, `c5_cargar` con páginas de 8 KiB, `c5_meter` con `c5_k`): sin perfil, la PRG 0-62 y la última
+  (la de $5117 = $FF al encender) en el hueco 63 y la CHR 0-63. Lo que cabe entero (PRG o CHR de 512 KiB o menos) se
+  copia de una vez y la tabla lo refleja con máscara; lo que no cabe, hueco a hueco.
+- **El perfil** (`EDFC/SAVE/<juego>.sc5`, un sector: `N8C5`, prg16, chr8 y en +16 la página de cada hueco): al lanzar, el
+  OS lo busca o lo crea (con el nombre de la partida y la extensión `.sc5`; los datos de la partida del juego se guardan
+  y se reponen) y apunta su sector en el banco 8 ($6278: $C5 + el sector). Cada página que falta reescribe el perfil con
+  lo que hay en la caché. La siguiente vez la caché empieza con eso (la última página siempre en el hueco 63, para los
+  vectores): sin las paradas del principio. Si la tarjeta no deja crearlo, se juega igual, sin perfil.
+- Pruebas: `hdl/sim/tb_cache5_8k.v` y `tools/multijuego/simular_c5.py` (el juego con la caché contra el MMC5 leyendo el
+  archivo; la primera vez 51 paradas en 2400 cuadros, la segunda, con el perfil, ninguna).
+
 ## 113.RBF: mapper 63 (Powerful 250-in-1)
 
 - `mapper_bmc63.v`: el latch de dirección del 63 (Mesen2 Bmc63) con la misma tabla, solo PRG: 256 páginas de 16 KiB

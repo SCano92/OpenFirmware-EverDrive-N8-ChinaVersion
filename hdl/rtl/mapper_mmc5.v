@@ -29,6 +29,13 @@
 // (c_ref: un bit por hueco, que se encienden al ver un registro en uso apuntando a él y se borran con c_clrtog) le
 // dicen al OS qué huecos no conviene vaciar. En el modo OS (congelar) los registros no cambian. Sin modo PRG 0 (32 KiB),
 // ni ExRAM en modo 1 ni split con la CHR por la caché (el juego para el que se hizo no los usa).
+//
+// CACHE = 2 (117.RBF): igual, pero la PRG va en páginas de 8 KiB (64 huecos en la SRAM PRG; índices 0-127 de la
+// tabla, la CHR sigue en 128-255). Los cuatro valores físicos de la PRG ya no son de los registros sino de las
+// ventanas de la CPU ($8000, $A000, $C000, $E000): cada ventana lleva el banco de 8 KiB que le toca según el modo
+// (en las de 16 y 32 KiB, el registro con A13/A14 de la CPU), así que valen los cuatro modos PRG, el 0 incluido.
+// Para juegos que cambian el banco de $A000 muchas veces por cuadro entre muchos bancos (Super Mario Bros.
+// Crossover: 53-61 bancos de 8 KiB, que en páginas de 16 KiB son 35-41 y no caben en 32 huecos).
 
 module mapper_mmc5 #(parameter CACHE = 0) (
     input  wire [14:0] cpu_a,
@@ -282,8 +289,11 @@ module mapper_mmc5 #(parameter CACHE = 0) (
     assign prg_ram_en = ((!romsel_n && is_ram) || (win_6000)) && m2;
     wire wr_ok = (ram_prot1 == 2'b10) && (ram_prot2 == 2'b01);
     assign prg_wr = !cpu_rw && prg_ram_en && wr_ok;
+    // CACHE = 2: el valor físico de la ventana (pw_*: hueco de 6 bits; en RAM, el banco de 3 bits)
+    wire [7:0] pw_sel;
     assign prg_a  = win_6000 ? {3'd0, bank6[2:0], cpu_a[12:10]}        // $6000 8K: $5113
-                              : is_ram ? {3'd0,pa8[2:0],cpu_a[12:10]} : {pa8[5:0], cpu_a[12:10]};
+                  : (CACHE == 2) ? (is_ram ? {3'd0, pw_sel[2:0], cpu_a[12:10]} : {pw_sel[5:0], cpu_a[12:10]})
+                  : is_ram ? {3'd0,pa8[2:0],cpu_a[12:10]} : {pa8[5:0], cpu_a[12:10]};
 
     // ------------------------------------------------------------ banca CHR
     wire [2:0] s = ppu_a[12:10];
@@ -374,7 +384,7 @@ module mapper_mmc5 #(parameter CACHE = 0) (
         reg [9:0] cc [0:11];           // CHR: {hueco, bits bajos del banco según el modo}
         reg [7:0] pag [0:15];          // página lógica de cada registro (c_req)
         reg [15:0] falta = 16'd0;      // la página del registro no está en la SRAM
-        reg [31:0] ref_p = 32'd0;
+        reg [63:0] ref_p = 64'd0;      // CACHE = 1: solo los 32 primeros
         reg [63:0] ref_c = 64'd0;
         initial begin
             for (k = 0; k < 4; k = k + 1) pp[k] = 8'd0;
@@ -388,6 +398,23 @@ module mapper_mmc5 #(parameter CACHE = 0) (
         reg [2:0] lo_d = 0;
         reg       ram_d = 0;
         wire [3:0] idx = pri ? pri_i : scan;
+        // CACHE = 2: banco lógico de 8 KiB y si es RAM, de cada ventana de la CPU (w = A14-A13)
+        reg [6:0] lw [0:3];
+        reg [3:0] rw;
+        integer w;
+        always @(*) begin
+            for (w = 0; w < 4; w = w + 1) begin
+                case (prg_mode)
+                    2'd0: begin lw[w] = {prg_bank[4][6:2], w[1:0]}; rw[w] = 1'b0; end
+                    2'd1: if (w < 2) begin lw[w] = {prg_bank[2][6:1], w[0]}; rw[w] = ~prg_bank[2][7]; end
+                          else       begin lw[w] = {prg_bank[4][6:1], w[0]}; rw[w] = 1'b0; end
+                    2'd2: if (w < 2)       begin lw[w] = {prg_bank[2][6:1], w[0]}; rw[w] = ~prg_bank[2][7]; end
+                          else if (w == 2) begin lw[w] = prg_bank[3][6:0];         rw[w] = ~prg_bank[3][7]; end
+                          else             begin lw[w] = prg_bank[4][6:0];         rw[w] = 1'b0; end
+                    default: begin lw[w] = prg_bank[w + 1][6:0]; rw[w] = (w != 3) && !prg_bank[w + 1][7]; end
+                endcase
+            end
+        end
         // página y bits bajos del registro idx
         reg [9:0] lv;
         reg [7:0] ra_n;
@@ -395,7 +422,12 @@ module mapper_mmc5 #(parameter CACHE = 0) (
         reg       ram_n;
         always @(*) begin
             lv = 10'd0; ram_n = 1'b0;
-            if (idx < 4) begin
+            if (idx < 4 && CACHE == 2) begin
+                lv = {3'd0, lw[idx[1:0]]};
+                ram_n = rw[idx[1:0]];
+                ra_n = {1'b0, lw[idx[1:0]]};
+                lo_n = lv[2:0];
+            end else if (idx < 4) begin
                 lv = {2'd0, prg_bank[idx + 1]};
                 ram_n = (idx != 3) && !lv[7];
                 ra_n = {2'b00, lv[6:1]};
@@ -417,9 +449,9 @@ module mapper_mmc5 #(parameter CACHE = 0) (
         reg [15:0] usado;
         always @(*) begin
             usado = 16'd0;
-            usado[0] = (prg_mode == 2'd3);
-            usado[1] = (prg_mode != 2'd0);
-            usado[2] = prg_mode[1];
+            usado[0] = (CACHE == 2) || (prg_mode == 2'd3);      // CACHE = 2: las cuatro ventanas, siempre
+            usado[1] = (CACHE == 2) || (prg_mode != 2'd0);
+            usado[2] = (CACHE == 2) || prg_mode[1];
             usado[3] = 1'b1;
             // A con sprites de 8x16 o si el último juego escrito es A; B con 8x16 o si es B (use_b)
             case (chr_mode)
@@ -448,7 +480,7 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             pag[idx_d]   <= ra_d;
             if (idx_d < 4) begin
                 if (ram_d) pp[idx_d] <= {5'd0, lo_d};
-                else if (t_q[7]) pp[idx_d] <= {2'b10, t_q[4:0], lo_d[0]};
+                else if (t_q[7]) pp[idx_d] <= (CACHE == 2) ? {2'b10, t_q[5:0]} : {2'b10, t_q[4:0], lo_d[0]};
             end else if (t_q[7]) begin
                 case (chr_mode)
                     2'd0: cc[idx_d - 4] <= {4'd0, t_q[5:0]};
@@ -457,9 +489,9 @@ module mapper_mmc5 #(parameter CACHE = 0) (
                     default: cc[idx_d - 4] <= {1'd0, t_q[5:0], lo_d[2:0]};
                 endcase
             end
-            if (wl_s[2] != wl_s[1]) begin ref_p <= 32'd0; ref_c <= 64'd0; end
+            if (wl_s[2] != wl_s[1]) begin ref_p <= 64'd0; ref_c <= 64'd0; end
             else if (t_q[7] && !ram_d && usado[idx_d]) begin
-                if (idx_d < 4) ref_p[t_q[4:0]] <= 1'b1; else ref_c[t_q[5:0]] <= 1'b1;
+                if (idx_d < 4) ref_p[(CACHE == 2) ? t_q[5:0] : {1'b0, t_q[4:0]}] <= 1'b1; else ref_c[t_q[5:0]] <= 1'b1;
             end
         end
         wire [15:0] faltan = falta & usado;
@@ -471,8 +503,12 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             for (kk = 15; kk >= 0; kk = kk - 1) if (faltan[kk]) req = pag[kk];
         end
         assign c_req = req;
-        wire [95:0] refs = {ref_c, ref_p};
-        assign c_ref = (cpu_a[3:0] < 4'd12) ? refs[{cpu_a[3:0], 3'b000} +: 8] : 8'd0;
+        // bits de uso en $5FE0-$5FEF: CACHE = 1, 4 bytes de PRG y 8 de CHR; CACHE = 2, 8 de PRG y 8 de CHR
+        wire [95:0]  refs  = {ref_c, ref_p[31:0]};
+        wire [127:0] refs8 = {ref_c, ref_p};
+        assign c_ref = (CACHE == 2) ? refs8[{cpu_a[3:0], 3'b000} +: 8]
+                     : (cpu_a[3:0] < 4'd12) ? refs[{cpu_a[3:0], 3'b000} +: 8] : 8'd0;
+        assign pw_sel = pp[win];
         assign pb1 = pp[0]; assign pb2 = pp[1]; assign pb3 = pp[2]; assign pb4 = pp[3];
         for (gi = 0; gi < 8; gi = gi + 1) begin : ca_g
             assign ca[gi] = cc[gi];
@@ -481,7 +517,7 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             assign cb[gi] = cc[gi + 8];
         end
     end else begin : sin_cache
-        assign c_miss = 1'b0; assign c_req = 8'd0; assign c_ref = 8'd0;
+        assign c_miss = 1'b0; assign c_req = 8'd0; assign c_ref = 8'd0; assign pw_sel = 8'd0;
         assign pb1 = prg_bank[1]; assign pb2 = prg_bank[2]; assign pb3 = prg_bank[3]; assign pb4 = prg_bank[4];
         for (gi = 0; gi < 8; gi = gi + 1) begin : ca_g
             assign ca[gi] = chr_a_set[gi];

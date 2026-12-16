@@ -9,6 +9,13 @@
 // pull-up débil (QSF): cuando nadie conduce el bus (CHR desactivada en los mappers 93 y 185) la
 // PPU lee $FF.
 
+// 117.RBF: el 112 (MMC5 con la caché de bancos) con la PRG en páginas de 8 KiB (mapper_mmc5 CACHE = 2). Es el 112 con
+// una macro más: todo lo del 112 vale para el 117.
+`ifdef N8_RBF_117
+`define N8_RBF_112
+`define N8_C5_8K
+`endif
+
 // N8_RBF_255: el RBF del modo OS (el que la BIOS carga al encender, en lugar del 255.RBF de fábrica). Solo lleva
 // la interfaz del OS (n8_os_iface) y el NROM, que va siempre; ningún otro mapper.
 `ifndef N8_RBF_255
@@ -515,7 +522,11 @@ module n8_top (
     wire [26:0] bus_005;
     wire [7:0]  do_005, doe_005;
     wire [9:0]  snd_005;
+`ifdef N8_C5_8K
+    mapper_mmc5 #(.CACHE(2)) m005 (
+`else
     mapper_mmc5 #(.CACHE(1)) m005 (
+`endif
         .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
         .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk),
         .map_id(mapper_id[7:0]), .chr_size(chr_size),

@@ -30,6 +30,7 @@
         .export partida_nombre, partida_preparar, partida_marcar, partida_pendiente, pt_err, pt_sect_nueva
         .export partida_hay_marca, banco_marca, pt_nom, pt_len, igual_largo, igual_corto, pt_lfn, pt_corto, pt_eep_tam
         ; para los save states (ss.s: el archivo EDFC/STATES/<juego>.sst, con el mismo nombre y la misma creación)
+        .export pt_lba, pt_buscar := buscar   ; (el perfil del MMC5 grande: mj_ovl.s)
         .export pt_fin, pt_hash, corto_hash, pt_hallada, pt_col, pt_dclus, pt_eclus, pt_clus, pt_tam, pt_ent, pt_sect, pt_eep
         .export crear, ent_carpeta, inc_lba, inc_clus4, ent_ptr
         .exportzp pp
