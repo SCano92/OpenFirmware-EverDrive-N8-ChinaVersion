@@ -1,7 +1,7 @@
 # Makefile del OS propio (etapa 1). Salida: build/OS.BIN (56 KiB: 24 de overlays y 32 de imagen) y build/LANG.BIN (español y portugués, para EDFC/).
 # Necesita cc65 (ca65, ld65) y Python 3.
 B := build
-OBJS := $(B)/arranque.o $(B)/principal.o $(B)/sd.o $(B)/fat.o $(B)/lanzar.o $(B)/partida.o $(B)/orden.o $(B)/nsf.o $(B)/nsf_ovl.o $(B)/banco.o $(B)/fds.o $(B)/fds_ovl.o $(B)/opciones.o $(B)/eeprom.o $(B)/idioma.o $(B)/overlay.o $(B)/gg.o $(B)/ss.o $(B)/mj_ovl.o
+OBJS := $(B)/arranque.o $(B)/principal.o $(B)/sd.o $(B)/fat.o $(B)/lanzar.o $(B)/partida.o $(B)/orden.o $(B)/nsf.o $(B)/nsf_ovl.o $(B)/banco.o $(B)/fds.o $(B)/fds_ovl.o $(B)/opciones.o $(B)/eeprom.o $(B)/idioma.o $(B)/overlay.o $(B)/gg.o $(B)/ss.o $(B)/mj_ovl.o $(B)/unif.o
 
 all: $(B)/OS.BIN $(B)/fds_parche.bin $(B)/LANG.BIN $(B)/NSFPLAY.BIN
 
@@ -30,7 +30,7 @@ $(B)/textos_ids.inc: textos.json herramientas/textos.py herramientas/fuente.py |
 
 $(B)/idioma_en.bin $(B)/LANG.BIN: $(B)/textos_ids.inc
 
-$(B)/%.o: src/%.s src/os.inc $(B)/version.inc src/fds_tablas.inc $(B)/fuente.glf $(B)/fuente_asc.glf $(B)/fuente_alta.glf $(B)/textos_ids.inc | $(B)
+$(B)/%.o: src/%.s src/os.inc src/unif_placas.inc $(B)/version.inc src/fds_tablas.inc $(B)/fuente.glf $(B)/fuente_asc.glf $(B)/fuente_alta.glf $(B)/textos_ids.inc | $(B)
 	ca65 -I src -I $(B) --bin-include-dir $(B) -o $@ $<
 
 $(B)/idioma.o: $(B)/idioma_en.bin

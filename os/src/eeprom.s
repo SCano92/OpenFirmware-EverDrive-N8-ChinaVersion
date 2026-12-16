@@ -31,6 +31,9 @@
         .include "os.inc"
         .include "textos_ids.inc"
 
+        .import unif_ovl
+        .importzp l_n20, l_mapper
+        .import l_cfg, sector, pt_eep_tam, pt_sect_nueva
         .import ppu_dir, cadena, espacio, sin_scroll, txt_ptr
         .import ruta_n, abrir_actual, dir_siguiente
         .importzp ptr, dir_ent, cur_k, cur_k_ok, sel_k, tmp
@@ -49,6 +52,8 @@ FILA_MSJ = $2000 + 26 * 32 + 1    ; la fila de información del menú (principal
         jmp     eep_aviso               ; $7016
         jmp     ult_guardar             ; $7019
         jmp     ult_cargar              ; $701C
+        jmp     unif_ovl                ; $701F (unif.s)
+        jmp     eep_tam_partida         ; $7022
 
 ; ------------------------------------------------------------------------------------------------ último juego
 ; En el banco 8 (PRG-RAM con pila, detrás de la marca de partida): "N8UL", la ruta (RUTA_TAM bytes), la k del juego en su
@@ -217,3 +222,79 @@ eep_aviso:
 
         .segment "FUENTEOVL"
         .incbin "fuente_alta.glf"       ; 128 glifos de 8 bytes: los códigos $80-$FF (fuente.py)
+
+        .segment "EEPOVL"
+; ------------------------------------------------------------------------------------------------ tam_partida
+; (desde lanzar.s, por el trampolín tam_partida de overlay.s; aquí desde la 1.3.0.41 para hacer sitio en la ROM)
+; EEPROM serie del Bandai (eeprom.s): 159 = 24C01 (128 bytes), 16 con pila = 24C02 (256), 157 (Datach) = 24C02 de la
+; base (256) y, con pila, la 24C01 del cartucho detrás (384). La partida es un sector. Sin EEPROM, pt_eep_tam = 0.
+eep_tam_partida:
+        lda     #0
+        sta     pt_eep_tam
+        sta     pt_eep_tam+1
+        lda     l_n20                   ; los mappers 256 en adelante (NES 2.0) no son los de 8 bits con el mismo nombre
+        and     #$0F
+        bne     @tam
+        lda     l_mapper
+        cmp     #159
+        bne     @n16
+        lda     #$80
+        sta     pt_eep_tam
+        bne     @eep
+@n16:   cmp     #16
+        bne     @n157
+        lda     l_cfg
+        and     #$02
+        beq     @tam
+@e256:  inc     pt_eep_tam+1
+@eep:   lda     #1
+        sta     pt_sect_nueva
+        clc
+        rts
+@n157:  cmp     #157
+        bne     @tam
+        lda     l_cfg
+        and     #$02
+        beq     @e256
+        lda     #$80
+        sta     pt_eep_tam
+        bne     @e256
+@tam:   lda     #16
+        sta     pt_sect_nueva
+        lda     sector+7
+        and     #$0C
+        cmp     #$08
+        bne     @ines
+        lda     sector+10
+        lsr
+        lsr
+        lsr
+        lsr
+        beq     @ines
+        sec
+        sbc     #7                      ; 64 << 7 = 8 KiB
+        bcc     @ya
+        cmp     #3
+        bcc     :+
+        lda     #3                      ; 64 KiB como mucho
+:       tax
+        lda     #16
+@d:     cpx     #0
+        beq     @fin
+        asl
+        dex
+        jmp     @d
+@ines:  lda     l_n20
+        and     #$0F
+        bne     @ya
+        lda     l_mapper
+        cmp     #5
+        bne     @ya
+        lda     #64
+@fin:   sta     pt_sect_nueva
+@ya:    clc
+        rts
+
+; Cabecera iNES / NES 2.0 que hay en `sector`: l_prg16, l_chr8, l_cfg (byte 6 & $1B), l_trainer, l_mapper (bits 7-0) y
+; l_n20 (byte 8 de NES 2.0).
+; Acarreo = 1 si no se puede lanzar (A = L_NOINES, L_TAM o L_SINMAPPER). La usa también el menú (información).

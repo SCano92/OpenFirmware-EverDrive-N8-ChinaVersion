@@ -25,7 +25,7 @@
 ; de cada una y la página 63 de la PRG (la de $5117 = $FF al encender) en el hueco 31. Cuando al juego le falta una
 ; página, la FPGA lo para y mj_recargar (c5_falta) elige un hueco con un reloj (se salta los que tienen el bit de uso
 ; encendido: $5FE0-$5FEB), saca de la tabla la página que había, copia la nueva y sigue el juego con su PPUCTRL ($5FFA).
-; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 112, 113, 114 o 115 (l_grande), o L_TAM.
+; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 112, 113, 114, 115 o 116 (l_grande), o L_TAM.
 ;
 ; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
 ; 160-in-1 (submapper 3, JX9003B) copia sus gráficos desde un lanzador en la RAM que cambia de banco (rutina $0300) y lee
@@ -46,6 +46,7 @@
         .export mj_ok
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
         .import l_grande, l_trainer, l_cfg
+        .import u_es, u_pd, u_ps, u_cd, u_cs, tz
         .import e_a, e_x, e_y, e_s, e_p
         .importzp lz_dst, lz_bloques, l_mapper, l_n20
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp, arch_ini
@@ -85,6 +86,8 @@ c5_pag:     .res 96             ; 112: la página de cada hueco (0-31 PRG, 32-95
 c5_mano:    .res 2              ; 112: el siguiente hueco del reloj (PRG, CHR)
 c176_lo:    .res 1              ; 115, el 160-in-1: la primera página de la ventana del juego elegido
 c176_n:     .res 1              ; y cuántas (0 = aún no se sabe: el reloj puede sacar cualquiera)
+mj_upd:     .res 2              ; dónde empieza la PRG en el archivo: byte dentro del sector (16 con un .nes; UNIF: unif.s)
+mj_ups:     .res 2              ; y sectores enteros antes (0 con un .nes)
 
         .segment "FDSBSS"
 mj_salto:   .res 2              ; sectores del archivo que faltan por saltar hasta el primero que se copia
@@ -118,6 +121,25 @@ mjo_inicial:
         sta     mj_ini,x
         dex
         bpl     @c
+        lda     u_es                    ; UNIF: dónde empieza la PRG (unif.s)
+        beq     @ines
+        ldx     #1
+@u:     lda     u_pd,x
+        sta     mj_upd,x
+        lda     u_ps,x
+        sta     mj_ups,x
+        dex
+        bpl     @u
+        lda     l_grande
+        bne     @mj
+        jmp     u_copiar                ; UNIF de 512 KiB o menos: la PRG y la CHR enteras, sin multijuego
+@ines:  lda     #16
+        sta     mj_upd
+        lda     #0
+        sta     mj_upd+1
+        sta     mj_ups
+        sta     mj_ups+1
+@mj:
         lda     l_prg16
         sta     mj_prg16
         lda     l_prg_hi
@@ -207,7 +229,9 @@ mj_chr:
         sec
         rts
 
-; Todo a cero salvo los 16 bytes de la cabecera que se saltan.
+; Todo a cero salvo los bytes del sector que se saltan hasta los datos: los 16 de la cabecera de un .nes (mj_upd; UNIF:
+; donde empieza el bloque PRG0, o CHR0 en u_copiar). Suma a mj_salto los sectores de antes de los datos (mj_ups: con un
+; .nes, 0).
 mj_nada:
         lda     #0
         sta     prg_rest
@@ -216,9 +240,107 @@ mj_nada:
         sta     chr_rest
         sta     chr_rest+1
         sta     chr_rest+2
-        sta     saltar+1
-        lda     #16
+        lda     mj_upd
         sta     saltar
+        lda     mj_upd+1
+        sta     saltar+1
+        clc
+        lda     mj_salto
+        adc     mj_ups
+        sta     mj_salto
+        lda     mj_salto+1
+        adc     mj_ups+1
+        sta     mj_salto+1
+        rts
+
+; UNIF de 512 KiB de PRG o menos (desde mjo_inicial; no es un multijuego: mj_ok = 0): la PRG a la SRAM PRG y la CHR a la
+; SRAM CHR, cada una desde su bloque del archivo. Acarreo = 1 y A = L_SD si falla.
+u_copiar:
+        lda     #0
+        sta     mj_ok
+        sta     mj_salto
+        sta     mj_salto+1
+        jsr     mj_nada                 ; (mj_upd y mj_ups: la PRG)
+        lda     l_prg16                 ; x 16384
+        lsr
+        ror     prg_rest+1
+        lsr
+        ror     prg_rest+1
+        sta     prg_rest+2
+        lda     #0
+        sta     banco_prg               ; a la SRAM PRG desde 0x00000, por la ventana $4800
+        sta     lz_dst
+        lda     #>VENTANA
+        sta     lz_dst+1
+        ldx     #REG_PRG
+        stx     REG_SEL
+        lda     #0
+        sta     REG_DAT
+        jsr     mj_copiar
+        bcs     @mal
+        lda     l_chr8
+        beq     @fin
+        ldx     #1                      ; la CHR, desde su bloque
+@c:     lda     u_cd,x
+        sta     mj_upd,x
+        lda     u_cs,x
+        sta     mj_ups,x
+        dex
+        bpl     @c
+        lda     #0
+        sta     mj_salto
+        sta     mj_salto+1
+        jsr     mj_nada
+        lda     l_chr8                  ; x 8192
+        lsr
+        ror     chr_rest+1
+        lsr
+        ror     chr_rest+1
+        lsr
+        ror     chr_rest+1
+        sta     chr_rest+2
+        lda     #1                      ; como lanzar: $0000-$0FFF = banco 0 y $1000-$1FFF = banco 1
+        sta     banco_chr
+        jsr     tramo_chr
+        jsr     mj_copiar
+        bcs     @mal
+@fin:   clc
+        rts
+@mal:   jmp     mj_err
+
+; tz (los trozos de `bloque`, lanzar.s) para que uno empiece en el byte A + 256 X del bloque (0-511): los datos que se
+; copian empiezan ahí, y los cambios de banco caen también ahí. Con 16 (un .nes), 16, 256 y 240.
+mj_tz:  cpx     #0
+        bne     @alto
+        tay
+        beq     @cero
+        sta     tz                      ; 1-255: A, 256, 256 - A
+        lda     #0
+        sta     tz+1
+        sec
+        sbc     tz
+        sta     tz+2
+        rts
+@cero:  lda     #128                    ; 0: 128, 128, 256
+        sta     tz
+        sta     tz+1
+        lda     #0
+        sta     tz+2
+        rts
+@alto:  tay
+        beq     @c256
+        sta     tz+1                    ; 257-511: 256, A, 256 - A
+        lda     #0
+        sta     tz
+        sec
+        sbc     tz+1
+        sta     tz+2
+        rts
+@c256:  lda     #0                      ; 256: 256, 128, 128
+        sta     tz
+        lda     #128
+        sta     tz+1
+        sta     tz+2
         rts
 
 ; A = trozo: lo copia a la SRAM PRG (desde 0x00000) y escribe el reg 144. Acarreo = 1 si falla.
@@ -295,6 +417,22 @@ mj_trozo:
 ; Busca el sector mj_salto del archivo y copia desde ahí con `bloque` hasta que no falte nada (saltar, prg_rest y
 ; chr_rest a cero). Acarreo = 1 si falla.
 mj_copiar:
+        lda     saltar                  ; los trozos de `bloque` según dónde empiezan los datos (al acabar, otra vez los de
+        ldx     saltar+1                ; un .nes: mj_fin)
+        jsr     mj_tz
+        jsr     mj_copia
+mj_fin: php
+        pha
+        lda     #16
+        sta     tz
+        lda     #0
+        sta     tz+1
+        lda     #240
+        sta     tz+2
+        pla
+        plp
+        rts
+mj_copia:
         ldx     #3
 @c:     lda     mj_ini,x
         sta     arch_ini,x
@@ -827,7 +965,7 @@ m45_chr:
 ;   110: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
 ;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
 ;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
-;   113: el 63 y 115: el 176 (FK23C), con CHR-RAM y la caché de bancos
+;   113: el 63, 115: el 176 (FK23C) y 116: el 162 (FS304), con CHR-RAM y la caché de bancos
 mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
         beq     :+
@@ -836,8 +974,11 @@ mjo_validar:
         ldx     #113                    ; el 63 (Powerful 250-in-1): hasta 255 páginas de 16 KiB, CHR-RAM, con la caché
         lda     l_mapper
         cmp     #63
+        beq     @sin
+        ldx     #116                    ; el 162 (FS304, el Zelda en chino): igual, hasta 255 páginas
+        cmp     #162
         bne     @m176
-        lda     l_n20
+@sin:   lda     l_n20
         and     #$0F
         ora     l_prg_hi
         ora     l_chr8
@@ -1040,9 +1181,11 @@ c5_indice:
         sta     REG_DAT
         rts
 
-; Z = 1 si el juego va con la caché: el MMC5 (112.RBF), el 63 (113.RBF) o el 176 (115.RBF)
+; Z = 1 si el juego va con la caché: el MMC5 (112.RBF), el 63 (113.RBF), el 176 (115.RBF) o el 162 (116.RBF)
 c5_es:  lda     mj_mapper
         cmp     #5
+        beq     :+
+        cmp     #162
         beq     :+
         cmp     #176
         beq     :+
@@ -1055,8 +1198,10 @@ c5_inicial:
         bne     :+
         jmp     c176_inicial
 :       cmp     #63
-        bne     :+
-        jmp     c63_inicial
+        beq     :+
+        cmp     #162                    ; el 162: como el 63 (páginas 0-31; el encendido es el banco 2, páginas 4-5)
+        bne     :++
+:       jmp     c63_inicial
 :       lda     #$FF                    ; ningún hueco con página que sacar
         ldx     #95
 @v:     sta     c5_pag,x
@@ -1201,6 +1346,8 @@ c5_cargar:
         beq     @prg
         cpx     #176
         beq     @prg
+        cpx     #162
+        beq     @prg
         cmp     #$80                    ; ¿CHR? (bit 7 de la página; stx no toca los indicadores)
         bcs     @chr
 @prg:   sta     c5_pagina               ; página mod prg16 (el 63: 192 páginas, no es potencia de 2; 4 MiB: 256, todas)
@@ -1288,7 +1435,9 @@ c5_falta:
         bcs     @fin
         ldy     #0
         beq     @prg
-:       lda     mj_ven
+:       cmp     #162                    ; el 162: también siempre PRG
+        beq     @prg
+        lda     mj_ven
         bpl     @prg
         iny
 @prg:   lda     mj_ven

@@ -73,6 +73,18 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
   páginas, 2 = 8, 3 = 1, 4 = 2, desde la página & ~(n - 1). Carga las que falten y el reloj (`c5_meter`) ya no saca
   esas páginas hasta el siguiente lanzamiento. La espera queda al elegir el juego.
 
+## 116.RBF: mapper 162 (FS304, Zelda III en UNIF, hasta 4 MiB)
+
+- `mapper_fs304_cache.v`: el FS304 como en Mesen2 (`$5000-$5FFF`, registro = A9-A8; banco de 32 KiB =
+  `{r2[1:0], r0[3:2], a16, a15}`, con a16/a15 según r3[2] y r3[0]; al encender, todo a 0 = banco 2) con la caché del
+  113 (solo PRG, 256 páginas de 16 KiB en 32 huecos) y su lanzador en la RAM (`c_ram`/`c_ram5`).
+- 8 KiB de PRG-RAM con pila (la partida va a EDFC/SAVE), 8 KiB de CHR-RAM. Con `$5000` bit 7 la CHR va en
+  automático: A12 de la CHR = A9 de la PPU guardado en cada lectura de la tabla de nombres (no de atributos), en el
+  flanco de bajada de /RD. Espejado del archivo (MIRR).
+- El OS lo trata como el 63: carga las páginas 0-31 al lanzar (el encendido usa las 4 y 5) y en cada parada una
+  página de PRG.
+- El Zelda de este mapper viene en UNIF (UNL-FS304): desde la 1.3.0.42 el OS lee el `.unif` (ver multijuego.md).
+
 ## Pruebas
 
 - `make sim` (hdl): `tb_cache5` (tabla, fallos PRG/CHR, vectores, registros sin uso, bits de uso, RESET).
@@ -84,3 +96,6 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
   lanzados desde él con el OS real.
 - `tb_cache176` (115): mapeo del encendido, parada al cambiar A21, registros del submapper 3, lanzador en la RAM con
   escrituras en $5FFx, modo 1 y bancos altos, RESET y el submapper 0.
+- `tb_cache162` (116): encendido en el banco 2, PRG-RAM, paradas al cambiar de banco, registros quietos en el modo OS,
+  una secuencia como la del Zelda, CHR automática, espejado y RESET. `tools/unif/simular_z162.py`: el OS real con el
+  modelo del 116 frente al juego sin caché, 6500 cuadros con el mando del guion, y la partida guardada y recuperada.

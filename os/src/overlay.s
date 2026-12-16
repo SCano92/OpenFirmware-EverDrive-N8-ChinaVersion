@@ -33,7 +33,7 @@
         .include "os.inc"
 
         .export ovl_localizar, ovl_cargar, id_compilacion, ovl_ok
-        .export mj_inicial, mj_recargar, mj_validar, guardar_ultimo, cargar_ultimo
+        .export mj_inicial, mj_recargar, mj_validar, guardar_ultimo, cargar_ultimo, unif_leer, tam_partida
         .export fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar, eep_aviso, gg_aplicar, gg_pantalla, gg_aviso
         .export ovl_entrada0
         .import opc_bits
@@ -80,6 +80,21 @@ ovl_localizar:
         bpl     @c
         inc     ovl_ok
 @fin:   rts
+
+; La cabecera iNES de una ROM UNIF (unif.s, en la ranura de la EEPROM), desde leer_cabecera.
+unif_leer:
+        lda     #OVL_EEP
+        jsr     ovl_cargar
+        bcc     :+
+        rts
+:       jmp     OVL_TAB + 3 * 5
+; El tamaño de la partida nueva (eeprom.s), desde lanzar.
+tam_partida:
+        lda     #OVL_EEP
+        jsr     ovl_cargar
+        bcc     :+
+        rts
+:       jmp     OVL_TAB + 3 * 6
 
 ovl_cargar:
         sta     ovl_id

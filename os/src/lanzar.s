@@ -24,8 +24,9 @@
         .export l_sin_partida, r_ini, l_ent
         .export bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, l_prg_hi, l_grande
         .export l_trainer
+        .export u_es, u_pd, u_ps, u_cd, u_cs, tz
         .exportzp lz_dst := dst, lz_bloques := bloques
-        .import mj_inicial, mj_validar
+        .import mj_inicial, mj_validar, unif_leer
         .export lanzar, l_error, l_rbf, nombre_rbf, leer_cabecera, l_prg16, l_chr8, l_cfg, abrir_edfc
         .exportzp l_mapper, l_n20, l_vista
         .import dir_abrir_raiz, dir_abrir, dir_buscar
@@ -39,6 +40,7 @@
         .import sd_multi_ini, sd_parar, sd_base
         .import en_juego, vol_reg, opc_rst
         .import partida_nombre, partida_preparar, partida_marcar, partida_pendiente, pt_sect_nueva, pt_eep_tam
+        .import tam_partida
         .import eep_cargar, eep_aviso, fds_carga, fds_pend, fds_bios, gg_aplicar
         .importzp sd_lba, nombre
         .import __RAMCOD_LOAD__, __RAMCOD_RUN__, __RAMCOD_SIZE__
@@ -77,7 +79,7 @@ l_cram:     .res 1              ; reg 133 con CHR-RAM: $80 | máscara de bancos 
 l_cfg:      .res 1
 l_trainer:  .res 1
 l_grande:   .res 1              ; ROM grande: el RBF del multijuego (mj_ovl.s): 110 (mapper 228), 111 (268), 112 (MMC5 con más
-                                ; de 512 KiB de PRG o de CHR, con la caché de bancos), 113 (63), 114 (45) o 115 (176); si no, 0
+                                ; de 512 KiB de PRG o de CHR, con la caché de bancos), 113 (63), 114 (45), 115 (176) o 116 (162); si no, 0
 l_prg_hi:   .res 1              ; NES 2.0: bits 11-8 del número de bancos de 16 KiB de PRG (byte 9, nibble bajo; solo multijuego)
 l_fds:      .res 1              ; 1 = se lanza un disco FDS (fds_ovl.s)
 l_ent:      .res 5              ; sector e índice de la entrada de la ROM en su carpeta
@@ -89,6 +91,18 @@ banco_prg:  .res 1
 banco_chr:  .res 1
 saltar:     .res 2              ; bytes del principio que no se copian (cabecera y «trainer»)
 nombre_rbf: .res 11
+
+        .segment "ESTADO"
+; UNIF (unif.s, desde leer_cabecera): u_es = 1 si la ROM es UNIF; dónde empiezan los datos de la PRG y de la CHR en el
+; archivo (sector y byte dentro de él). La copia la hace mj_ovl.s.
+u_es:       .res 1
+u_pd:       .res 2
+u_ps:       .res 2
+u_cd:       .res 2
+u_cs:       .res 2
+; Los tres trozos de cada bloque de 512 bytes (bloque; 0 = 256): 16, 256 y 240 (la cabecera de un .nes mide 16 bytes).
+; mj_copiar (mj_ovl.s) los cambia mientras copia, según dónde empiezan los datos (UNIF), y los deja otra vez así.
+tz:         .byte 16, 0, 240
 
         .segment "CODE"
 
@@ -183,7 +197,9 @@ lanzar:
         bne     @pend
 @mapper:
         ; ---- 1b. partidas
-        jsr     tam_partida             ; con la cabecera aún en `sector`
+        jsr     tam_partida             ; con la cabecera aún en `sector` (eeprom.s, overlay)
+        bcc     @pend
+        jmp     falla
 @pend:  jsr     partida_pendiente       ; la del juego anterior, si quedó sin guardar
         bcs     @no_pend
         jsr     fds_pend                ; y el disco FDS anterior (el juego nuevo pisa la SRAM PRG)
@@ -259,7 +275,7 @@ lanzar:
         lda     #110
         bne     @t
 @s256:  lda     sector+256,x
-@t:     ldx     l_grande                ; multijuego: los RBF del 110 al 115 (no están en MAPROUT)
+@t:     ldx     l_grande                ; multijuego: los RBF del 110 al 116 (no están en MAPROUT)
         beq     :+
         txa
 :       sta     l_rbf
@@ -378,8 +394,9 @@ lanzar:
         jmp     falla                   ; A = L_*
 :       jmp     @copiado
 @ines:  lda     l_grande
+        ora     u_es
         beq     @ines1
-        jsr     mj_inicial              ; multijuego: la CHR y el trozo 0 de la PRG (mj_ovl.s)
+        jsr     mj_inicial              ; multijuego: la CHR y el trozo 0 de la PRG; UNIF: la PRG y la CHR (mj_ovl.s)
         bcc     :+
         jmp     falla
 :       jmp     @copiado
@@ -568,90 +585,32 @@ con_pila:
         ora     pt_eep_tam+1
         rts
 
-; EEPROM serie del Bandai (eeprom.s): 159 = 24C01 (128 bytes), 16 con pila = 24C02 (256), 157 (Datach) = 24C02 de la
-; base (256) y, con pila, la 24C01 del cartucho detrás (384). La partida es un sector. Sin EEPROM, pt_eep_tam = 0.
-tam_partida:
-        lda     #0
-        sta     pt_eep_tam
-        sta     pt_eep_tam+1
-        lda     l_n20                   ; los mappers 256 en adelante (NES 2.0) no son los de 8 bits con el mismo nombre
-        and     #$0F
-        bne     @tam
-        lda     l_mapper
-        cmp     #159
-        bne     @n16
-        lda     #$80
-        sta     pt_eep_tam
-        bne     @eep
-@n16:   cmp     #16
-        bne     @n157
-        lda     l_cfg
-        and     #$02
-        beq     @tam
-@e256:  inc     pt_eep_tam+1
-@eep:   lda     #1
-        sta     pt_sect_nueva
+lc_unif:lda     sector                  ; «UN»: ¿UNIF? (unif.s mira el resto y deja en `sector` la cabecera iNES)
+        cmp     #'U'
+        bne     @noines
+        lda     sector+1
+        cmp     #'N'
+        bne     @noines
+        jsr     unif_leer
+        bcc     lc_cab0
         rts
-@n157:  cmp     #157
-        bne     @tam
-        lda     l_cfg
-        and     #$02
-        beq     @e256
-        lda     #$80
-        sta     pt_eep_tam
-        bne     @e256
-@tam:   lda     #16
-        sta     pt_sect_nueva
-        lda     sector+7
-        and     #$0C
-        cmp     #$08
-        bne     @ines
-        lda     sector+10
-        lsr
-        lsr
-        lsr
-        lsr
-        beq     @ines
+@noines:
+        lda     #L_NOINES
         sec
-        sbc     #7                      ; 64 << 7 = 8 KiB
-        bcc     @ya
-        cmp     #3
-        bcc     :+
-        lda     #3                      ; 64 KiB como mucho
-:       tax
-        lda     #16
-@d:     cpx     #0
-        beq     @fin
-        asl
-        dex
-        jmp     @d
-@ines:  lda     l_n20
-        and     #$0F
-        bne     @ya
-        lda     l_mapper
-        cmp     #5
-        bne     @ya
-        lda     #64
-@fin:   sta     pt_sect_nueva
-@ya:    rts
-
-; Cabecera iNES / NES 2.0 que hay en `sector`: l_prg16, l_chr8, l_cfg (byte 6 & $1B), l_trainer, l_mapper (bits 7-0) y
-; l_n20 (byte 8 de NES 2.0).
-; Acarreo = 1 si no se puede lanzar (A = L_NOINES, L_TAM o L_SINMAPPER). La usa también el menú (información).
+        rts
 leer_cabecera:
         lda     #0
         sta     l_n20
         sta     l_grande
         sta     l_prg_hi
+        sta     u_es
         ldx     #3
 @firma: lda     sector,x
         cmp     firma_ines,x
-        beq     @ok
-        lda     #L_NOINES
-        sec
-        rts
-@ok:    dex
+        bne     lc_unif
+        dex
         bpl     @firma
+lc_cab0:
         lda     sector+4
         sta     l_prg16
         cmp     #33
@@ -741,7 +700,7 @@ abrir_edfc:
 @no:    rts
 
 ; Un bloque de 512 bytes de la lectura múltiple en curso (ráfaga: cada lectura de $4401 saca un byte). Se reparte
-; en tres trozos: 16, 256 y 240 bytes. La cabecera iNES mide 16 bytes (y el «trainer», 512), así que los cambios de
+; en tres trozos: tz (16, 256 y 240 bytes con un .nes; con UNIF, partido donde empiezan los datos: mj_ovl.s). La cabecera iNES mide 16 bytes (y el «trainer», 512), así que los cambios de
 ; banco de la PRG, el paso de PRG a CHR y los tramos de 8 KiB de CHR caen siempre en la posición 16 de un bloque:
 ; cada trozo va entero a un solo destino. Acarreo = 1 si no llega el testigo del bloque.
 bloque: ldx     #0
@@ -755,18 +714,19 @@ bloque: ldx     #0
         bne     @t
         sec
         rts
-@datos: lda     #16
+@datos: lda     tz
         jsr     trozo
-        lda     #0                      ; 256
+        lda     tz+1
         jsr     trozo
-        lda     #240
+        lda     tz+2
         jsr     trozo
         lda     REG_DAT                 ; CRC (no se comprueba)
         lda     REG_DAT
         clc
         rts
 
-; Un trozo de A bytes (0 = 256; siempre múltiplo de 4) al destino que toque: se salta, a la PRG o a la CHR.
+; Un trozo de A bytes (0 = 256) al destino que toque: se salta, a la PRG o a la CHR. Los bytes que no llegan a
+; un múltiplo de 4 se copian primero de uno en uno (UNIF).
 trozo:  sta     n_lo
         cmp     #1                      ; n_hi = 1 si son 256
         lda     #0
@@ -822,6 +782,17 @@ trozo:  sta     n_lo
         lda     dst+1
         sbc     #0
         sta     dsta+1
+        lda     n_lo
+        and     #3
+        beq     @p
+        tax
+@p1:    lda     REG_DAT
+        sta     (dsta),y
+        iny
+        dex
+        bne     @p1
+        tya
+        beq     @p_fin                  ; (menos de 4)
 @p:     lda     REG_DAT
         sta     (dsta),y
         iny
@@ -835,7 +806,7 @@ trozo:  sta     n_lo
         sta     (dsta),y
         iny
         bne     @p
-        clc                             ; destino += n
+@p_fin: clc                             ; destino += n
         lda     dst
         adc     n_lo
         sta     dst
@@ -864,7 +835,18 @@ trozo:  sta     n_lo
         sta     prg_rest+2
         rts
 
-@chr:   lda     REG_DAT
+@chr:   lda     n_lo
+        and     #3
+        beq     @c4
+        tax
+@c1:    lda     REG_DAT
+        sta     PPUDATA
+        iny
+        dex
+        bne     @c1
+        tya
+        beq     @c_fin
+@c4:    lda     REG_DAT
         sta     PPUDATA
         iny
         lda     REG_DAT
@@ -876,8 +858,8 @@ trozo:  sta     n_lo
         lda     REG_DAT
         sta     PPUDATA
         iny
-        bne     @chr
-        sec
+        bne     @c4
+@c_fin: sec
         lda     chr_rest
         sbc     n_lo
         sta     chr_rest

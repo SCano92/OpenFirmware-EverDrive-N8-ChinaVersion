@@ -29,6 +29,7 @@
 `ifndef N8_RBF_113
 `ifndef N8_RBF_114
 `ifndef N8_RBF_115
+`ifndef N8_RBF_116
 `ifndef N8_RBF_120
 `define N8_RBF_100
 `define N8_RBF_101
@@ -38,6 +39,7 @@
 `define N8_RBF_105
 `define N8_RBF_106
 `define N8_RBF_254
+`endif
 `endif
 `endif
 `endif
@@ -192,6 +194,12 @@ module n8_top (
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd176);
+`elsif N8_RBF_116
+    // 116.RBF: el mapper 162 (Waixing FS304, el Zelda en chino de 2 MiB) con la caché de bancos, como el 115.
+    assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b0;
+    wire        vs_on = 1'b0;
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd162);
 `else
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
@@ -208,6 +216,8 @@ module n8_top (
 `elsif N8_RBF_113
     assign      mj_cache = 1'b1;
 `elsif N8_RBF_115
+    assign      mj_cache = 1'b1;
+`elsif N8_RBF_116
     assign      mj_cache = 1'b1;
 `else
     assign      mj_cache = 1'b0;
@@ -236,6 +246,8 @@ module n8_top (
 `ifdef N8_RBF_113
         .c_ram(1'b1), .c_ram5(1'b0), .c_miss_a(c_miss_a),
 `elsif N8_RBF_115
+        .c_ram(1'b1), .c_ram5(1'b1), .c_miss_a(c_miss_a),
+`elsif N8_RBF_116
         .c_ram(1'b1), .c_ram5(1'b1), .c_miss_a(c_miss_a),
 `else
         .c_ram(1'b0), .c_ram5(1'b0), .c_miss_a(1'b0),
@@ -626,6 +638,20 @@ module n8_top (
         .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
         .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
 `endif
+`ifdef N8_RBF_116
+    // 116.RBF: el mapper 162 (FS304, hasta 2 MiB de PRG, CHR-RAM y PRG-RAM con pila) con la caché de bancos.
+    // Los registros solo vuelven a cero con RESET (map_reset) y se congelan en el modo OS.
+    wire [26:0] bus_162c;
+    assign bus_162c[26] = 1'b0;
+    mapper_fs304_cache m162c (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk), .map_id(mapper_id[7:0]),
+        .prg_a(bus_162c[25:17]), .chr_a(bus_162c[16:8]), .prg_rom_en(bus_162c[7]), .prg_ram_en(bus_162c[6]),
+        .prg_wr(bus_162c[5]), .chr_en(bus_162c[4]), .chr_wr(bus_162c[3]), .ciram_en(bus_162c[2]),
+        .ciram_a10(bus_162c[1]), .irq(bus_162c[0]),
+        .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
+        .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
+`endif
 `ifdef N8_RBF_254
     // 254.RBF: Famicom Disk System (BIOS del usuario parcheada por el OS; docs/fds-diseno.md)
     `N8_MAPPER_DS(mapper_fds, m254, bus_254, do_254, doe_254, snd_254)   // con el sonido del FDS (snd_fds.v)
@@ -766,6 +792,9 @@ module n8_top (
 `endif
 `ifdef N8_RBF_115
             12'd176:                           g = bus_176c;
+`endif
+`ifdef N8_RBF_116
+            12'd162:                           g = bus_162c;
 `endif
 `ifdef N8_RBF_254
             8'd254:                            g = bus_254;

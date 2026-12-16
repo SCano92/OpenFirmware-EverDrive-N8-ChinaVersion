@@ -71,6 +71,19 @@ La caché del 113 con el FK23C y un arreglo en memoria del lanzador del 160-in-1
 [cache-bancos.md](cache-bancos.md). La ROM va tal cual, sin convertir. `mj_validar` manda al 115 el 176 con CHR-RAM,
 sin «trainer» y con más de 512 KiB y hasta 4 MiB de PRG.
 
+## 116.RBF: mapper 162 (FS304, Zelda III en UNIF, 2 MiB)
+
+La caché del 113 con el FS304: ver [cache-bancos.md](cache-bancos.md). `mj_validar` manda al 116 el 162 con CHR-RAM,
+sin «trainer» y con más de 512 KiB y hasta 4 MiB de PRG (los 162 pequeños no van).
+
+## ROMs UNIF (1.3.0.42)
+
+El OS abre también archivos `.unif`: `unif.s` (en el overlay de la EEPROM) recorre los bloques (MAPR, PRG0-n, CHR0-n,
+MIRR, BATR), busca la placa en la tabla de Mesen2 (`tools/unif/placas.py` genera `unif_placas.inc`, con los prefijos
+UNL-/BMC-/NES- quitados) y deja en `sector` una cabecera iNES/NES 2.0 como la de un `.nes`. Después se lanza como un
+`.nes`: el lanzador y el multijuego leen la PRG y la CHR desde su sitio en el archivo (`mj_upd`/`mj_ups`, `u_pd`...).
+Pruebas: `tools/unif/simular_unif.py`.
+
 ## 114.RBF: mapper 45 (GA23C, multijuegos MMC3 como el Mario Party de 2 MiB)
 
 - `mapper_45mj` (núcleo MMC3 del COOLBOY y los registros R0-R3 del 45 de `mapper_mmc3.v`): página de PRG de 8 bits
