@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """simular_m45.py --rom MARIO_PARTY_114.nes --trabajo DIR [--os OS.BIN] [--juegos 0,1,2,3,4,5] — El multijuego del
-mapper 45 (114.RBF + mj_ovl.s) en el PC, con la ROM ya convertida por m45_a_nes.py (mapper 45, 1 MiB de PRG).
+mapper 45 (114.RBF + mj_ovl.s) en el PC, con la ROM convertida por m45_a_nes.py (mapper 45, 1 MiB de PRG) o, desde la
+1.3.0.39, la original con --convertida (el OS arregla el menú en la SRAM, que tiene que quedar como con la convertida).
 
 Arranca el OS (sin la BIOS, como simular_cb.py), abre la ROM desde el menú y sigue a la CPU con un modelo del 114.RBF:
 el 45 de hdl/rtl/mapper_45mj.v (R0-R3 seguidos en $6000 hasta que R3 D6 los bloquea, página de 8 bits; registros
@@ -24,11 +25,18 @@ p.add_argument('--rom', required=True)
 p.add_argument('--trabajo', required=True)
 p.add_argument('--os', default=str(RAIZ / 'os/build/OS.BIN'))
 p.add_argument('--juegos', default='0,1,2,3,4,5')
+p.add_argument('--convertida', help='con --rom la original: la convertida por m45_a_nes.py, que la SRAM debe igualar '
+               '(el OS arregla el menú en la SRAM; desde la 1.3.0.39)')
 a = p.parse_args()
 t = pathlib.Path(a.trabajo)
 t.mkdir(parents=True, exist_ok=True)
 rom = pathlib.Path(a.rom).read_bytes()
 PRG = rom[16:16 + rom[4] * 16384]
+CHR = rom[16 + len(PRG):16 + len(PRG) + rom[5] * 8192]
+if a.convertida:                                         # lo que tiene que quedar en la SRAM: lo de la convertida
+    conv = pathlib.Path(a.convertida).read_bytes()
+    PRG = conv[16:16 + conv[4] * 16384]
+    CHR = conv[16 + len(PRG):16 + len(PRG) + conv[5] * 8192]
 NOMBRE = 'Mario Party.nes'
 RBF114 = b'RBF114' + bytes(range(256)) * 8
 
@@ -239,6 +247,8 @@ for k, juego in enumerate(int(x) for x in a.juegos.split(',')):
     r = lanzar()
     comprobar(r == 'parada' and m.juego() and m.rbf114(), f'lanzado con el 114.RBF: reg 131 = 45 ({r})')
     comprobar(bytes(m.prgrom) == PRG[:0x80000] and m.trozo == 0 and m.fpga.get(132) == 31, 'el trozo 0 (el menú) en la SRAM PRG')
+    comprobar(bytes(m.chr[:len(CHR[:0x80000])]) == CHR[:0x80000], f'la CHR en la SRAM ({len(CHR[:0x80000]) // 1024} KiB)')
+    print('       registros de la FPGA:', ' '.join(f'{k}={v:02X}' for k, v in sorted(m.fpga.items())))
     m.correr(3_000_000, nmi_cada=9000)                   # el menú de la ROM
     comprobar(m.juego() and not m.vueltas and m.ex[3] == 0xB0, f'el menú de la ROM corre en el trozo 0 (PC ${m.cpu.pc:04X})')
     m.ram[0x0E] = juego

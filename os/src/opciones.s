@@ -122,9 +122,6 @@ opc_ss:     .res 1              ; save states: 0 No, 1 Sí (N8OP +17)
         .segment "OPCOVL"
         ovl_cabecera OVL_OPC
         jmp     opc_pantalla            ; $7010
-        jmp     mjo_inicial             ; $7013 (mj_ovl.s: multijuego)
-        jmp     mjo_recargar            ; $7016
-        jmp     mjo_validar             ; $7019
 
 opc_pantalla:
         lda     #0                      ; save states: lo guardado (+17 y su suma +18) o No

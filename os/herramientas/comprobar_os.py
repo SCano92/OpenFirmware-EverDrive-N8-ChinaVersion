@@ -68,6 +68,7 @@ if mapa:
         ('overlay 2 EEPROM (4 KiB)', tam('EEPOVL', 'FUENTEOVL'), RANURA),
         ('overlay 3 Game Genie (4 KiB)', tam('GGOVL'), RANURA),
         ('overlay 4 save states (4 KiB)', tam('SSOVL', 'SSRES'), RANURA),
+        ('overlay 5 multijuego (4 KiB)', tam('MJOVL'), RANURA),
         ('save states residente (en TRABAJO)', tam('SSRES', 'SSBSS'), 0x0F40),
         ('GRANDE $E500-$FB3F', tam('GRANDE'), 0x1640),
         ('TRABAJO $D5C0-$E4FF', tam('TRABAJO'), 0x0F40),

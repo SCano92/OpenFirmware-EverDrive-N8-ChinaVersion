@@ -157,13 +157,14 @@ ovl_rts:
 .endmacro
 
 ; ---- los trampolines
-; Multijuego (mj_ovl.s, en la ranura de las opciones): la carga inicial desde lanzar y la recarga de un trozo al volver.
+; Multijuego (mj_ovl.s, en su ranura desde la 1.3.0.38; antes, en la de las opciones): la carga inicial desde lanzar y la
+; recarga de un trozo al volver.
 mj_inicial:
-        llamar  OVL_OPC, 1
+        llamar  OVL_MJ, 0
 mj_recargar:
-        llamar  OVL_OPC, 2
+        llamar  OVL_MJ, 1
 mj_validar:                             ; desde leer_cabecera, con una ROM grande
-        llamar  OVL_OPC, 3
+        llamar  OVL_MJ, 2
 fds_carga:
         lda     #OVL_FDS
 ; A = ranura: la lee y salta a su entrada 0. Un overlay encadena así otro al acabar (gg.s -> ss.s al lanzar un juego): el

@@ -109,7 +109,7 @@ OVL_OPC   = 1                   ; opciones.s: tabla = opc_pantalla
 OVL_EEP   = 2                   ; eeprom.s: tabla = eep_cargar, eep_volcar, eep_aviso
 OVL_GG    = 3                   ; gg.s: tabla = gg_aplicar (trucos Game Genie al lanzar un .nes), gg_pantalla (Start), gg_aviso (A)
 OVL_SS    = 4                   ; ss.s: tabla = ss_preparar (save states, al lanzar un .nes: gg.s lo encadena)
-                                ; (la ranura 5 está libre)
+OVL_MJ    = 5                   ; mj_ovl.s (multijuego, desde la 1.3.0.38): tabla = mjo_inicial, mjo_recargar, mjo_validar
 OVL_FUENTE = $7C00              ; en la ranura 2 (EEPROM), tras su código: los 128 glifos de $80-$FF de la fuente (1024 bytes)
 ; códigos de ovl_cargar (el mensaje L_SD los enseña como «SD read error: xx», en fat_error)
 OVL_E_NOHAY = $F1               ; no está EDFC/OS.BIN, no mide 48 KiB o no está contiguo en la tarjeta

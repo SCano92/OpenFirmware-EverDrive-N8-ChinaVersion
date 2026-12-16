@@ -3,7 +3,8 @@
 ; 111.RBF.
 ; GPL-3.0-or-later, código propio. Ver docs/multijuego.md y hdl/rtl/n8_os_iface.v («multijuego»).
 ;
-; Va en la ranura del overlay 1 (OPCOVL, tras las opciones): entradas 1 (mj_inicial) y 2 (mj_recargar) de su tabla.
+; Va en su propia ranura de overlay (la 5, MJOVL, desde la 1.3.0.38; antes, tras las opciones): entradas 0 (mj_inicial), 1
+; (mj_recargar) y 2 (mj_validar) de su tabla.
 ;
 ; mj_inicial (desde lanzar, con el 110.RBF ya configurado): guarda en ESTADO lo que hace falta para volver a leer la
 ; ROM (su primer clúster y los tamaños), copia la CHR entera y el trozo 0 de la PRG, escribe el reg 144 = 0 y deja
@@ -24,7 +25,14 @@
 ; de cada una y la página 63 de la PRG (la de $5117 = $FF al encender) en el hueco 31. Cuando al juego le falta una
 ; página, la FPGA lo para y mj_recargar (c5_falta) elige un hueco con un reloj (se salta los que tienen el bit de uso
 ; encendido: $5FE0-$5FEB), saca de la tabla la página que había, copia la nueva y sigue el juego con su PPUCTRL ($5FFA).
-; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 112, 113 o 114 (l_grande), o L_TAM.
+; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 112, 113, 114 o 115 (l_grande), o L_TAM.
+;
+; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
+; 160-in-1 (submapper 3, JX9003B) copia sus gráficos desde un lanzador en la RAM que cambia de banco (rutina $0300) y lee
+; la ROM con lecturas de datos: ahí la FPGA no puede parar para cargar la página. Al cargar la página $7F (banco $FF) el
+; OS cambia en la SRAM (no en el archivo) la fuente de esa rutina por un JMP a una copia en un hueco libre del banco $FF
+; (y del $1FF, que se ve en $E000 cuando el lanzador cambia A21): el cambio de banco pasa a la ROM y la caché para con
+; normalidad antes de la copia. Solo si los bytes son los del 160-in-1 (c176_parche); entonces también submapper 3.
 ;
 ; El trozo k empieza en el byte 16 + k x 512 KiB del archivo (sector k x 1024, tras los 16 de la cabecera) y la CHR en
 ; el 16 + PRG (sector PRG / 512): se busca el sector recorriendo los tramos de clústeres y se copia con `bloque` de
@@ -66,6 +74,8 @@ mj_prg16:   .res 2              ; PRG de la cabecera, en bancos de 16 KiB (hasta
 mj_chr8:    .res 1              ; CHR, en bancos de 8 KiB (0 = CHR-RAM)
 mj_mapper:  .res 1              ; reg 131 y reg 141 del juego (cabecera: mapper 7-0; byte 8 de NES 2.0)
 mj_n20:     .res 1
+mj_p176:    .res 1              ; 115: 1 = la página $7F era la del Super Mario 160-in-1 (arreglo en memoria hecho)
+mj_alta:    .res 1              ; 114: 1 = la cabecera trae más de 512 KiB de CHR (solo vale el Mario Party sin convertir)
 c5_pag:     .res 96             ; 112: la página de cada hueco (0-31 PRG, 32-95 CHR con el bit 7; $FF = ninguna que sacar)
 c5_mano:    .res 2              ; 112: el siguiente hueco del reloj (PRG, CHR)
 
@@ -80,8 +90,13 @@ c5_hueco:   .res 1
 c5_bit:     .res 1
 c5_vueltas: .res 1
 c5_i:       .res 1
+m45_tam:    .res 1              ; 114: 1 = la ROM no se puede jugar (m45_parche)
 
-        .segment "OPCOVL"
+        .segment "MJOVL"
+        ovl_cabecera OVL_MJ
+        jmp     mjo_inicial             ; $7010
+        jmp     mjo_recargar            ; $7013
+        jmp     mjo_validar             ; $7016
 
 ; ---------------------------------------------------------------------------------------------------- mj_inicial
 mjo_inicial:
@@ -94,8 +109,19 @@ mjo_inicial:
         sta     mj_prg16
         lda     l_prg_hi
         sta     mj_prg16+1
-        lda     l_chr8
-        sta     mj_chr8
+        lda     #0
+        sta     mj_alta
+        sta     m45_tam
+        lda     l_chr8                  ; 114 (el 45): CHR de hasta 1 MiB; el 114.RBF ve 512 KiB: se copian esos y la
+        ldx     l_mapper                ; máscara de CHR es la de 512 KiB (como en la ROM convertida)
+        cpx     #45
+        bne     :+
+        cmp     #65
+        bcc     :+
+        inc     mj_alta
+        lda     #64
+        sta     l_chr8
+:       sta     mj_chr8
         lda     l_mapper
         sta     mj_mapper
         lda     l_n20
@@ -134,7 +160,13 @@ mjo_inicial:
         bcs     mj_err
 @prg:   lda     #0
         jsr     mj_trozo                ; el trozo 0 de la PRG
-        bcs     mj_err
+        bcc     :+
+        lda     m45_tam                 ; 114: el menú no es el del Mario Party y la CHR pasa de 512 KiB
+        beq     mj_err
+        lda     #L_TAM
+        sec
+        rts
+:
         lda     #32
         sta     l_prg16
         clc
@@ -212,7 +244,14 @@ mj_trozo:
         sta     REG_DAT
         jsr     mj_copiar
         bcs     @fin
-        ldx     #REG_TROZO
+        lda     mj_mapper               ; 114 (el 45): el menú del Mario Party sin convertir se arregla en la SRAM
+        cmp     #45
+        bne     :+
+        lda     mj_pedido
+        bne     :+
+        jsr     m45_parche
+        bcs     @fin
+:       ldx     #REG_TROZO
         stx     REG_SEL
         lda     mj_pedido
         sta     REG_DAT
@@ -328,23 +367,160 @@ mj_copiar:
 @mal:   sec
         rts
 
+;
+; ---------------------------------------------------------------------------------------------------- 114: m45_parche
+; Con el trozo 0 ya en la SRAM (desde 0x00000): si es el menú del Mario Party Unl sin convertir, le hace en la SRAM (no
+; en el archivo) lo mismo que tools/multijuego/m45_a_nes.py: el bucle que copia el lanzador a $0600 (LDA $DCF1,X en
+; 0x7DCC5) pasa a leer una copia (en 0x7D800, que está a cero) que antes de saltar al juego pide su trozo desde la RAM
+; ($5FF2/$5FF3 = $0648 y $5FF1); en la tabla de juegos (0x7DF10, 8 bytes por juego), R1 pierde los bits de página que no
+; caben en la PRG; la CHR se queda en 512 KiB (mj_inicial) si ningún juego usa la de encima (R2 D5). Así la SRAM queda
+; igual que con la ROM convertida. Una ROM ya convertida (o cualquier otra) se queda como está. Acarreo = 1 (y m45_tam)
+; si la ROM no se puede jugar: la CHR pasa de 512 KiB y el menú no es este, o algún juego usa la CHR de encima.
+M45_U     = $FB                 ; la unidad de 2 KiB de la ventana con 0x7D800-0x7DFFF
+M45_COP   = VENTANA + $000      ; 0x7D800: la copia del lanzador
+M45_BUC   = VENTANA + $4C5      ; 0x7DCC5: el bucle
+M45_LAN   = VENTANA + $4F1      ; 0x7DCF1: el lanzador original
+M45_TAB   = VENTANA + $710      ; 0x7DF10: la tabla de juegos (30 como mucho: hasta el final de la unidad)
+M45_LEN   = 86
+m45_parche:
+        ldx     #REG_PRG
+        stx     REG_SEL
+        lda     #M45_U
+        sta     REG_DAT
+        ldx     #8                      ; el bucle, sin convertir
+@b:     lda     M45_BUC,x
+        cmp     m45_buc,x
+        bne     @no
+        dex
+        bpl     @b
+        ldx     #$30                    ; el lanzador: lo que la copia conserva
+@l:     lda     M45_LAN,x
+        cmp     m45_cop,x
+        bne     @no
+        dex
+        bpl     @l
+        ldx     #13
+@l2:    lda     M45_LAN+$31,x
+        cmp     m45_cop+$48,x
+        bne     @no
+        dex
+        bpl     @l2
+        ldx     #0                      ; el sitio de la copia, a cero
+@z:     lda     M45_COP,x
+        bne     @no
+        inx
+        bne     @z
+        ldx     #0                      ; la tabla: ¿algún juego usa la CHR de encima de 512 KiB?
+@t:     jsr     m45_vacia
+        beq     @mask
+        lda     mj_alta
+        beq     :+
+        lda     M45_TAB+3,x             ; (R2 D5: la página 9 de la CHR, la mitad de encima con 1 MiB, el máximo aquí)
+        and     #$20
+        bne     @tam
+:       txa
+        clc
+        adc     #8
+        tax
+        cpx     #$F0
+        bcc     @t
+@mask:  lda     mj_prg16                ; R1 & (páginas de 8 KiB - 1); con 2 MiB, nada que quitar
+        asl
+        beq     @cop
+        sec
+        sbc     #1
+        sta     c5_bit
+        ldx     #0
+@r1:    jsr     m45_vacia
+        beq     @cop
+        lda     M45_TAB+2,x
+        and     c5_bit
+        sta     M45_TAB+2,x
+        txa
+        clc
+        adc     #8
+        tax
+        cpx     #$F0
+        bcc     @r1
+@cop:   ldx     #(M45_LEN - 1)          ; la copia parcheada y el bucle que la lee ($D800)
+@c:     lda     m45_cop,x
+        sta     M45_COP,x
+        dex
+        bpl     @c
+        lda     #$00
+        sta     M45_BUC+1
+        lda     #$D8
+        sta     M45_BUC+2
+        clc
+        rts
+@no:    lda     mj_alta                 ; no es el Mario Party sin convertir: con 512 KiB de CHR, tal cual
+        bne     @tam
+        clc
+        rts
+@tam:   lda     #1
+        sta     m45_tam
+        sec
+        rts
+
+; Z = 1 si los 8 bytes de la entrada X de la tabla son cero (el final).
+m45_vacia:
+        ldy     #8
+        lda     #0
+:       ora     M45_TAB,x
+        inx
+        dey
+        bne     :-
+        tay                             ; (el OR de los 8)
+        txa
+        sec
+        sbc     #8
+        tax
+        tya
+        rts
+
+m45_buc: .byte  $BD, $F1, $DC, $9D, $00, $06, $E8, $D0, $F7
+m45_cop:                                ; los 86 bytes de m45_a_nes.py para el Mario Party (lanzador en $0600)
+        .byte   $A2, $00, $8E, $00, $80, $B5, $1E, $8D, $01, $80, $E8, $E0, $08, $D0, $F3, $A2
+        .byte   $00, $B5, $16, $8D, $00, $A0, $A0, $64, $A2, $01, $B5, $16, $8D, $00, $60, $E8
+        .byte   $E0, $05, $D0, $F6, $88, $D0, $F1, $B5, $16, $85, $02, $E8, $B5, $16, $85, $01
+        .byte   $E8, $4C, $38, $06, $00, $00, $00, $00, $A9, $48, $8D, $F2, $5F, $A9, $06, $8D
+        .byte   $F3, $5F, $8D, $F1, $5F, $6C, $FC, $FF, $B5, $16, $D0, $03, $6C, $01, $00, $A9
+        .byte   $6C, $85, $00, $4C, $00, $00
+
 ; ---------------------------------------------------------------------------------------------------- mj_validar
 ; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
 ; 512 KiB). Acarreo = 0 y l_grande = el RBF que la juega; acarreo = 1 y A = L_TAM si ninguno.
 ;   112: el MMC5 (iNES o NES 2.0 sin mapper alto) de hasta 1 MiB de PRG y 1 MiB de CHR
 ;   110: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
-;   desde la RAM, como el COOLBOY); los tres con 512 KiB de CHR como mucho
+;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
+;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
+;   113: el 63 y 115: el 176 (FK23C), con CHR-RAM y la caché de bancos
 mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
-        bne     @tam
+        beq     :+
+        jmp     @tam
+:
         ldx     #113                    ; el 63 (Powerful 250-in-1): hasta 255 páginas de 16 KiB, CHR-RAM, con la caché
         lda     l_mapper
         cmp     #63
-        bne     @m5
+        bne     @m176
         lda     l_n20
         and     #$0F
         ora     l_prg_hi
         ora     l_chr8
+        bne     @tam
+        beq     @g
+@m176:  ldx     #115                    ; el 176 (FK23C): CHR-RAM y hasta 256 páginas de 16 KiB (4 MiB), con la caché
+        cmp     #176
+        bne     @m5
+        lda     l_n20
+        and     #$0F
+        ora     l_chr8
+        bne     @tam
+        lda     l_prg_hi                ; 4 MiB justos: prg_hi = 1 y prg16 = 0
+        beq     @g
+        lsr
+        ora     l_prg16
         bne     @tam
         beq     @g
 @m5:    ldx     #112
@@ -363,7 +539,14 @@ mjo_validar:
         bcs     @tam
 @mj:    lda     l_chr8
         cmp     #65
+        bcc     :+
+        lda     l_mapper                ; el 45: hasta 1 MiB de CHR (el Mario Party sin convertir: m45_parche)
+        cmp     #45
+        bne     @tam
+        lda     l_chr8
+        cmp     #129
         bcs     @tam
+:
         ldx     #110
         lda     l_mapper
         cmp     #228
@@ -425,6 +608,92 @@ c63_inicial:
         clc
         rts
 
+; ---------------------------------------------------------------------------------------------------- 115: el 176
+; Como el 63 (páginas 0-31), y la $7F (bancos $FE-$FF: los del encendido en $C000/$E000) en el hueco 31 en lugar de la 31,
+; con el arreglo del 160-in-1 si es él (y entonces el submapper 3 para la FPGA).
+c176_inicial:
+        lda     #0
+        sta     mj_p176
+        jsr     c63_inicial
+        bcs     @f
+        lda     #31                     ; la 31 fuera de la tabla
+        jsr     c5_indice
+        lda     #0
+        jsr     c5_tabla
+        lda     #$7F
+        sta     c5_pag+31
+        ldx     #31
+        jsr     c5_cargar
+        bcs     @f
+        lda     #$7F
+        jsr     c5_indice
+        lda     #$9F
+        jsr     c5_tabla
+        lda     mj_p176
+        beq     @ok
+        lda     mj_n20                  ; el 160-in-1 lleva submapper 1 en la cabecera; la FPGA lo juega como el 3
+        and     #$0F
+        ora     #$30
+        sta     mj_n20
+        sta     l_n20
+@ok:    clc
+@f:     rts
+
+; A = página y X = hueco recién copiados (176): el arreglo en memoria del Super Mario 160-in-1. En la página $7F, si la
+; rutina del lanzador está en $E11E (banco $FF) y el hueco de $E613 está libre ($FF): la rutina a $E613 y en $E11E un
+; JMP $E613. En la $FF (banco $1FF, el $E000 con A21), si la $7F se arregló: la rutina a $E613. Los dos sitios caen en el
+; banco de 2 KiB 4 de la página ($2000-$27FF).
+P176_RUT  = VENTANA + $011E
+P176_STUB = VENTANA + $0613
+c176_parche:
+        cmp     #$FF
+        bne     :+
+        ldy     mj_p176
+        bne     @si
+        rts
+:       cmp     #$7F
+        bne     @no
+@si:    sta     c5_bit
+        txa                             ; banco de 2 KiB: hueco x 8 + 4
+        asl
+        asl
+        asl
+        ora     #4
+        ldx     #REG_PRG
+        stx     REG_SEL
+        sta     REG_DAT
+        ldy     #32
+@v:     lda     P176_STUB,y             ; el hueco, libre
+        cmp     #$FF
+        bne     @no
+        dey
+        bpl     @v
+        lda     c5_bit
+        bmi     @w                      ; la $FF: solo la copia
+        ldy     #32
+@c:     lda     P176_RUT,y              ; la $7F: la rutina tiene que ser la del 160-in-1
+        cmp     p176_rut,y
+        bne     @no
+        dey
+        bpl     @c
+        lda     #$4C                    ; JMP $E613
+        sta     P176_RUT
+        lda     #<$E613
+        sta     P176_RUT+1
+        lda     #>$E613
+        sta     P176_RUT+2
+        sta     mj_p176                 ; (<> 0)
+@w:     ldy     #32
+@s:     lda     p176_rut,y
+        sta     P176_STUB,y
+        dey
+        bpl     @s
+@no:    rts
+; La rutina $0300 del lanzador (cambia A21, R6 y R7 según $C1)
+p176_rut:
+        .byte   $8A, $48, $A5, $C1, $2A, $2A, $8D, $F5, $5F, $A5, $C1, $0A, $AA, $A9, $06, $8D
+        .byte   $00, $80, $8E, $01, $80, $A9, $07, $8D, $00, $80, $E8, $8E, $01, $80, $68, $AA, $60
+
 ; ---------------------------------------------------------------------------------------------------- 112: caché
 ; A = valor de la tabla, al índice siguiente (el índice avanza solo)
 c5_tabla:
@@ -438,16 +707,21 @@ c5_indice:
         sta     REG_DAT
         rts
 
-; Z = 1 si el juego va con la caché: el MMC5 (112.RBF) o el 63 (113.RBF)
+; Z = 1 si el juego va con la caché: el MMC5 (112.RBF), el 63 (113.RBF) o el 176 (115.RBF)
 c5_es:  lda     mj_mapper
         cmp     #5
+        beq     :+
+        cmp     #176
         beq     :+
         cmp     #63
 :       rts
 
 c5_inicial:
-        lda     mj_mapper               ; el 63: solo PRG (aparte)
-        cmp     #63
+        lda     mj_mapper               ; el 63 y el 176: solo PRG (aparte)
+        cmp     #176
+        bne     :+
+        jmp     c176_inicial
+:       cmp     #63
         bne     :+
         jmp     c63_inicial
 :       lda     #$FF                    ; ningún hueco con página que sacar
@@ -589,12 +863,16 @@ c5_x32: ldx     #0
 ; (bancos & (tamaño - 1)). Acarreo = 1 si falla.
 c5_cargar:
         stx     c5_hueco
-        ldx     mj_mapper               ; el 63: todo PRG (páginas 0-255)
+        ldx     mj_mapper               ; el 63 y el 176: todo PRG (páginas 0-255)
         cpx     #63
+        beq     @prg
+        cpx     #176
         beq     @prg
         cmp     #$80                    ; ¿CHR? (bit 7 de la página; stx no toca los indicadores)
         bcs     @chr
-@prg:   sta     c5_pagina               ; página mod prg16 (el 63: 192 páginas, no es potencia de 2)
+@prg:   sta     c5_pagina               ; página mod prg16 (el 63: 192 páginas, no es potencia de 2; 4 MiB: 256, todas)
+        ldx     mj_prg16+1
+        bne     :+
 @mod:   cmp     mj_prg16
         bcc     :+
         sbc     mj_prg16
@@ -615,7 +893,17 @@ c5_cargar:
         sta     lz_dst
         lda     #>VENTANA
         sta     lz_dst+1
+        lda     mj_mapper
+        cmp     #176
+        beq     :+
         jmp     mj_copiar
+:       jsr     mj_copiar               ; el 176: el arreglo del 160-in-1 en la página recién copiada
+        bcs     :+
+        lda     c5_pagina
+        ldx     c5_hueco
+        jsr     c176_parche
+        clc
+:       rts
 @chr:   and     #$7F                    ; sector = prg16 x 32 + página x 16
         sta     c5_pagina
         ldx     mj_chr8
@@ -659,9 +947,11 @@ c5_falta:
         bpl     @r
         lda     #96                     ; como mucho dos vueltas del reloj
         sta     c5_vueltas
-        ldy     #0                      ; Y = 0 PRG, 1 CHR (el 63: siempre PRG)
+        ldy     #0                      ; Y = 0 PRG, 1 CHR (el 63 y el 176: siempre PRG)
         lda     mj_mapper
         cmp     #63
+        beq     @busca
+        cmp     #176
         beq     @busca
         lda     mj_ven
         bpl     @busca
@@ -775,7 +1065,7 @@ mjo_recargar:
         sta     T_STUB + (st_dir - stub) + 1
         lda     mj_ven+3
         sta     T_STUB + (st_dato - stub)
-@ctrl:  jsr     c5_es                   ; con la caché (112, 113): su PPUCTRL ($5FFA; con la NMI) y su PPUMASK; los
+@ctrl:  jsr     c5_es                   ; con la caché (112, 113, 115): su PPUCTRL ($5FFA; con la NMI) y su PPUMASK; los
         bne     :+                      ; demás, 0 como hasta ahora
         lda     mj_ven+1
         sta     T_STUB + (st_ctrl - stub)
