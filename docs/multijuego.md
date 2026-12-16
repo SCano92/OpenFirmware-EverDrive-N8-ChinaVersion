@@ -65,6 +65,12 @@ No va por trozos de 512 KiB sino por páginas (PRG 16 KiB, CHR 8 KiB) con una ta
 La misma caché que el 112, solo PRG (páginas de 16 KiB), y la parada para los lanzadores que corren en la RAM: ver
 [cache-bancos.md](cache-bancos.md). La ROM va tal cual, sin convertir.
 
+## 115.RBF: mapper 176 (FK23C, Super Mario 160-in-1, 4 MiB)
+
+La caché del 113 con el FK23C y un arreglo en memoria del lanzador del 160-in-1 que hace el OS al cargar la página: ver
+[cache-bancos.md](cache-bancos.md). La ROM va tal cual, sin convertir. `mj_validar` manda al 115 el 176 con CHR-RAM,
+sin «trainer» y con más de 512 KiB y hasta 4 MiB de PRG.
+
 ## 114.RBF: mapper 45 (GA23C, multijuegos MMC3 como el Mario Party de 2 MiB)
 
 - `mapper_45mj` (núcleo MMC3 del COOLBOY y los registros R0-R3 del 45 de `mapper_mmc3.v`): página de PRG de 8 bits
@@ -76,7 +82,12 @@ La misma caché que el 112, solo PRG (páginas de 16 KiB), y la parada para los 
   `tools/multijuego/m45_a_nes.py` parchea la copia para que antes pida el trozo de $8000 desde la RAM (`$5FF2/$5FF3` =
   $0648 y `$5FF1`), ajusta R1 de la tabla de juegos al tamaño de la PRG (1 MiB: $C0 -> $40) y corta la CHR a 512 KiB si
   ningún juego usa lo de encima. `mj_recargar` no copia otra vez el trozo pedido si ya es el cargado (solo con el 45).
-- `mj_validar` manda al 114 el 45 de iNES (o NES 2.0 sin mapper alto) con más de 512 KiB de PRG y 512 KiB de CHR como
+- Desde la 1.3.0.39 no hace falta convertir el Mario Party: al copiar el trozo 0, `m45_parche` (mj_ovl.s) hace en la SRAM
+  lo mismo que `m45_a_nes.py` si el menú es el del Mario Party sin convertir (el bucle en 0x7DCC5, el lanzador en
+  0x7DCF1, 0x7D800 a cero): la copia parcheada, el bucle que la lee y R1 de la tabla (0x7DF10). La CHR se copia hasta 512
+  KiB y la máscara de CHR es la de 512 KiB; si la cabecera trae más y el menú no es ese, o algún juego usa la CHR de
+  encima (R2 D5), «ROM demasiado grande». El archivo no cambia y la ROM convertida sigue igual (la SRAM queda idéntica).
+- `mj_validar` manda al 114 el 45 de iNES (o NES 2.0 sin mapper alto) con más de 512 KiB de PRG y 1 MiB de CHR como
   mucho.
 
 ## Pruebas
@@ -88,6 +99,6 @@ La misma caché que el 112, solo PRG (páginas de 16 KiB), y la parada para los 
 - `hdl/sim/tb_coolboy_mj.v` (111.RBF) y `tools/multijuego/simular_cb.py --rom POCKET.nes --trabajo DIR` (la ROM ya
   convertida): lanza juegos del menú de Pocket Games y comprueba la petición desde la RAM, la RAM y los registros
   devueltos, el salto al juego y que después no hay más vueltas.
-- `hdl/sim/tb_m45_mj.v` (114.RBF) y `tools/multijuego/simular_m45.py --rom MARIO_PARTY_114.nes --trabajo DIR` (la ROM ya
-  convertida con `m45_a_nes.py`): lanza los seis juegos del menú y comprueba la petición desde la RAM, la RAM y los
+- `hdl/sim/tb_m45_mj.v` (114.RBF) y `tools/multijuego/simular_m45.py --rom MARIO_PARTY_114.nes --trabajo DIR` (la ROM
+  convertida con `m45_a_nes.py`; o `--rom` la original y `--convertida` la convertida: la SRAM debe quedar igual): lanza los seis juegos del menú y comprueba la petición desde la RAM, la RAM y los
   registros devueltos, el trozo en la SRAM (sin copiarlo otra vez si ya estaba) y que el juego corre sin más vueltas.

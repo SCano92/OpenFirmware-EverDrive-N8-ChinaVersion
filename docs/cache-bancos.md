@@ -52,6 +52,21 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
   antes de la falta. Vale para código de la RAM que se puede repetir desde ese punto (los lanzadores de los
   multijuegos); una NMI entre medias perdería su vuelta.
 
+## 115.RBF: mapper 176 (FK23C, Super Mario 160-in-1, hasta 4 MiB)
+
+- `mapper_fk23c_cache.v`: el FK23C de `mapper_fk23c.v` con la caché del 113 (solo PRG, 256 páginas de 16 KiB en 32
+  huecos; CHR-RAM de 8-256 KiB en la SRAM CHR) y el lanzador en la RAM del 113. Con submapper 3 (JX9003B) los registros
+  se decodifican como en Mesen2/FCEUX: `$5xx5` = bits altos de la PRG (A24-A21), `$5xx6` = de la CHR, `$5xx4` no hace
+  nada, `$5xx7` es `$5xx3`, y en el modo 0 los bancos fijos son $FE/$FF de la base. Además (`c_ram5` en
+  `n8_os_iface.v`) las escrituras en `$5000-$5FFF` cuentan como escrituras de banco para la parada desde la RAM.
+- **Arreglo en memoria del 160-in-1.** Su lanzador de la RAM ($0300, copiado de $E11E) cambia A21 ($5FF5) y R6/R7 y
+  luego lee los gráficos con lecturas de datos desde la RAM, sin un opcode de ROM entre medias. El OS (`c176_parche`),
+  al cargar la página $7F, comprueba que en $E11E están los 33 bytes de esa rutina y que $E613 está libre ($FF); si es
+  así pone la rutina en $E613 y un `JMP $E613` en $E11E (en la SRAM, la ROM de la tarjeta no se toca). Con la rutina en
+  la ROM, la parada cae en su primer opcode tras el cambio de banco. La página $FF (banco $1FF, el $E000 con A21 = 1)
+  lleva la misma copia. Si los bytes son los suyos, el OS pone el submapper 3 (la cabecera dice 1).
+- El OS carga al abrir las páginas 0-30 y la $7F (los bancos del encendido) en el hueco 31.
+
 ## Pruebas
 
 - `make sim` (hdl): `tb_cache5` (tabla, fallos PRG/CHR, vectores, registros sin uso, bits de uso, RESET).
@@ -61,3 +76,5 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
 - `tb_cache63` (113): bancos del 63, falta, bus abierto, bits de uso, RESET y el lanzador en la RAM (datos que no
   paran, parada tras una escritura y JMP ($FFFC) a una página que falta). EmuDrive: el menú del 250-in-1 y siete juegos
   lanzados desde él con el OS real.
+- `tb_cache176` (115): mapeo del encendido, parada al cambiar A21, registros del submapper 3, lanzador en la RAM con
+  escrituras en $5FFx, modo 1 y bancos altos, RESET y el submapper 0.

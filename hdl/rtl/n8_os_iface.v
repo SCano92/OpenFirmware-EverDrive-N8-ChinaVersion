@@ -79,6 +79,7 @@ module n8_os_iface (
     // caché de bancos (112.RBF, MMC5 de hasta 1 MiB + 1 MiB; mapper_mmc5.v con CACHE = 1, docs/cache-bancos.md)
     input  wire        mj_cache,    // 1 = el RBF de la caché: la parada la da c_miss
     input  wire        c_ram,       // 113.RBF: la falta que deja una escritura hecha desde la RAM vuelve a la RAM
+    input  wire        c_ram5,      // 115.RBF: también cuentan como escritura de banco las de $5000-$5FFF
     input  wire        c_miss_a,    // 113.RBF: la ventana de esta dirección tiene su página fuera
     input  wire        c_miss,      // un registro de banco en uso apunta a una página que no está en la SRAM
     input  wire [7:0]  c_req,       // esa página (bit 7 = CHR)
@@ -305,7 +306,8 @@ module n8_os_iface (
             ppu_ctrl_j <= cpu_d;                            // 112: PPUCTRL del juego (el 113: el de la RAM, si c_rm)
         if (mj_cache && !os_mode && !c_rm && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd1)
             ppu_mask_j <= cpu_d;                            // 112: PPUMASK del juego
-        c_ult_rw <= mj_on && !os_mode && !romsel_n && wr;   // 113: este ciclo, escritura de banco
+        c_ult_rw <= mj_on && !os_mode && wr &&              // 113: este ciclo, escritura de banco
+                    (!romsel_n || (c_ram5 && cpu_a[14:12] == 3'b101));   // 115: y los registros $5xxx del FK23C
         c_ult_w  <= wr && !(romsel_n && cpu_a[14:8] == 7'h01);   // escritura que no es de la pila
         if (map_reset || os_mode)
             c_rm <= 1'b0;

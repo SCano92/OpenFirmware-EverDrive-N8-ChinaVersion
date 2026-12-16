@@ -28,6 +28,7 @@
 `ifndef N8_RBF_112
 `ifndef N8_RBF_113
 `ifndef N8_RBF_114
+`ifndef N8_RBF_115
 `ifndef N8_RBF_120
 `define N8_RBF_100
 `define N8_RBF_101
@@ -55,9 +56,10 @@
 `endif
 `endif
 `endif
+`endif
 
 // N8_SS: el motor de los save states (ss_motor.v) va en los RBF de juegos (100-106) y en el del FDS (254); no en los del
-// reproductor NSF (107-109), los de multijuego (110-114), el de prueba de los save states (120; el 110 del autor) ni el
+// reproductor NSF (107-109), los de multijuego (110-115), el de prueba de los save states (120; el 110 del autor) ni el
 // del OS (255). Sin macro de RBF (simulación) va también. Va antes del bloque del 112, que define N8_RBF_103 (el MMC5
 // con la caché no lleva el motor: no cabría con él).
 `ifdef N8_RBF_100
@@ -184,6 +186,12 @@ module n8_top (
     assign      mj_ext = 1'b1;
     wire        vs_on = 1'b0;
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd45);
+`elsif N8_RBF_115
+    // 115.RBF: el mapper 176 (FK23C) de más de 512 KiB con la caché de bancos, como el 113 (docs/cache-bancos.md).
+    assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b0;
+    wire        vs_on = 1'b0;
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd176);
 `else
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
@@ -198,6 +206,8 @@ module n8_top (
     assign      mj_cache = 1'b1;
     assign      c_miss_a = 1'b0;
 `elsif N8_RBF_113
+    assign      mj_cache = 1'b1;
+`elsif N8_RBF_115
     assign      mj_cache = 1'b1;
 `else
     assign      mj_cache = 1'b0;
@@ -223,10 +233,12 @@ module n8_top (
         .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10),
         .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout),
         .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi), .mj_ext(mj_ext), .mj_hi8000(mj_hi8000),
-        `ifdef N8_RBF_113
-        .c_ram(1'b1), .c_miss_a(c_miss_a),
+`ifdef N8_RBF_113
+        .c_ram(1'b1), .c_ram5(1'b0), .c_miss_a(c_miss_a),
+`elsif N8_RBF_115
+        .c_ram(1'b1), .c_ram5(1'b1), .c_miss_a(c_miss_a),
 `else
-        .c_ram(1'b0), .c_miss_a(1'b0),
+        .c_ram(1'b0), .c_ram5(1'b0), .c_miss_a(1'b0),
 `endif
         .mj_cache(mj_cache), .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref),
         .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog)
@@ -600,6 +612,20 @@ module n8_top (
         .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
         .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
 `endif
+`ifdef N8_RBF_115
+    // 115.RBF: el mapper 176 (FK23C, hasta 4 MiB de PRG; submapper 3 = Super Mario 160-in-1) con la caché de bancos.
+    // Los registros solo vuelven al encendido con RESET (map_reset) y se congelan en el modo OS.
+    wire [26:0] bus_176c;
+    mapper_fk23c_cache m176c (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk), .map_id(mapper_id[7:0]),
+        .submapper(submapper),
+        .prg_a(bus_176c[25:17]), .chr_a(bus_176c[16:8]), .prg_rom_en(bus_176c[7]), .prg_ram_en(bus_176c[6]),
+        .prg_wr(bus_176c[5]), .chr_en(bus_176c[4]), .chr_wr(bus_176c[3]), .ciram_en(bus_176c[2]),
+        .ciram_a10(bus_176c[1]), .irq(bus_176c[0]), .chr_raw(bus_176c[26]),
+        .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
+        .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
+`endif
 `ifdef N8_RBF_254
     // 254.RBF: Famicom Disk System (BIOS del usuario parcheada por el OS; docs/fds-diseno.md)
     `N8_MAPPER_DS(mapper_fds, m254, bus_254, do_254, doe_254, snd_254)   // con el sonido del FDS (snd_fds.v)
@@ -737,6 +763,9 @@ module n8_top (
 `endif
 `ifdef N8_RBF_113
             8'd63:                             g = bus_063;
+`endif
+`ifdef N8_RBF_115
+            12'd176:                           g = bus_176c;
 `endif
 `ifdef N8_RBF_254
             8'd254:                            g = bus_254;
