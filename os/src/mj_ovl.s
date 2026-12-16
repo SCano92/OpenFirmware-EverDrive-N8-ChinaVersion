@@ -44,7 +44,7 @@
         .export mjo_inicial, mjo_recargar, mjo_validar
         .export mj_ok
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
-        .import l_grande, l_trainer
+        .import l_grande, l_trainer, l_cfg
         .import e_a, e_x, e_y, e_s, e_p
         .importzp lz_dst, lz_bloques, l_mapper, l_n20
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp, arch_ini
@@ -75,7 +75,11 @@ mj_chr8:    .res 1              ; CHR, en bancos de 8 KiB (0 = CHR-RAM)
 mj_mapper:  .res 1              ; reg 131 y reg 141 del juego (cabecera: mapper 7-0; byte 8 de NES 2.0)
 mj_n20:     .res 1
 mj_p176:    .res 1              ; 115: 1 = la página $7F era la del Super Mario 160-in-1 (arreglo en memoria hecho)
-mj_alta:    .res 1              ; 114: 1 = la cabecera trae más de 512 KiB de CHR (solo vale el Mario Party sin convertir)
+mj_alta:    .res 1              ; 114: 1 = la cabecera trae más de 512 KiB de CHR (el Mario Party, o un lanzador con R2 en la RAM)
+m45_chr8:   .res 1              ; 114: la CHR de la cabecera (bancos de 8 KiB; con mj_alta, de 65 a 128)
+m45_mitad:  .res 1              ; 114: la mitad de la CHR que está en la SRAM CHR (0 = la de abajo, 1 = la de encima)
+m45_r2:     .res 1              ; 114 (lanzador general): dirección de R2 en la RAM del juego (0 = no se sabe)
+m45_pp:     .res 1              ; 114 (lanzador general): página de la RAM del lanzador (0 = no hay arreglo general)
 c5_pag:     .res 96             ; 112: la página de cada hueco (0-31 PRG, 32-95 CHR con el bit 7; $FF = ninguna que sacar)
 c5_mano:    .res 2              ; 112: el siguiente hueco del reloj (PRG, CHR)
 
@@ -91,6 +95,9 @@ c5_bit:     .res 1
 c5_vueltas: .res 1
 c5_i:       .res 1
 m45_tam:    .res 1              ; 114: 1 = la ROM no se puede jugar (m45_parche)
+m45_u:      .res 1              ; 114: m45_gen
+m45_n:      .res 1
+m45_y:      .res 1
 
         .segment "MJOVL"
         ovl_cabecera OVL_MJ
@@ -112,6 +119,11 @@ mjo_inicial:
         lda     #0
         sta     mj_alta
         sta     m45_tam
+        sta     m45_mitad
+        sta     m45_r2
+        sta     m45_pp
+        lda     l_chr8
+        sta     m45_chr8
         lda     l_chr8                  ; 114 (el 45): CHR de hasta 1 MiB; el 114.RBF ve 512 KiB: se copian esos y la
         ldx     l_mapper                ; máscara de CHR es la de 512 KiB (como en la ROM convertida)
         cpx     #45
@@ -133,19 +145,46 @@ mjo_inicial:
         jmp     c5_inicial
 :       lda     mj_chr8                 ; CHR-RAM (el COOLBOY): nada que copiar
         beq     @prg
-        ; la CHR: sector PRG / 512 = prg16 x 32 (16 bits: con CHR-ROM, PRG de menos de 32 MiB)
-        lda     mj_prg16+1
+        jsr     mj_chr                  ; la CHR (con el 45 de más de 512 KiB, su mitad de abajo)
+        bcs     mj_err
+@prg:   lda     #0
+        jsr     mj_trozo                ; el trozo 0 de la PRG
+        bcc     :+
+        lda     m45_tam                 ; 114: ni el Mario Party ni un lanzador conocido, y la CHR pasa de 512 KiB
+        beq     mj_err
+        lda     #L_TAM
+        sec
+        rts
+:       jsr     m45_ayuda               ; 114, lanzador general: su ayuda en la PRG-RAM del juego
+        lda     #32
+        sta     l_prg16
+        clc
+        rts
+mj_err: lda     #L_SD
+        sec
+        rts
+
+; A = bancos de 8 KiB de CHR que se copian a la SRAM CHR (desde 0x00000): desde el principio de la CHR del archivo o, con
+; m45_mitad = 1 (el 45 de más de 512 KiB), desde su mitad de encima (1024 sectores más allá). Acarreo = 1 si falla.
+mj_chr:
+        pha
+        lda     mj_prg16+1              ; sector PRG / 512 = prg16 x 32 (16 bits: con CHR-ROM, PRG de menos de 32 MiB)
         sta     mj_salto+1
         lda     mj_prg16
         ldx     #5
 @x32:   asl
         rol     mj_salto+1
-        bcs     mj_err
+        bcs     @mal
         dex
         bne     @x32
         sta     mj_salto
+        lda     m45_mitad               ; (0 o 1) x 4 en el byte alto = 1024 sectores
+        asl
+        asl
+        adc     mj_salto+1
+        sta     mj_salto+1
         jsr     mj_nada
-        lda     mj_chr8                 ; x 8192
+        pla                             ; x 8192
         lsr
         ror     chr_rest+1
         lsr
@@ -156,22 +195,8 @@ mjo_inicial:
         lda     #1                      ; como lanzar: $0000-$0FFF = banco 0 y $1000-$1FFF = banco 1
         sta     banco_chr
         jsr     tramo_chr
-        jsr     mj_copiar
-        bcs     mj_err
-@prg:   lda     #0
-        jsr     mj_trozo                ; el trozo 0 de la PRG
-        bcc     :+
-        lda     m45_tam                 ; 114: el menú no es el del Mario Party y la CHR pasa de 512 KiB
-        beq     mj_err
-        lda     #L_TAM
-        sec
-        rts
-:
-        lda     #32
-        sta     l_prg16
-        clc
-        rts
-mj_err: lda     #L_SD
+        jmp     mj_copiar
+@mal:   pla
         sec
         rts
 
@@ -453,9 +478,11 @@ m45_parche:
         sta     M45_BUC+2
         clc
         rts
-@no:    lda     mj_alta                 ; no es el Mario Party sin convertir: con 512 KiB de CHR, tal cual
+@no:    jsr     m45_gen                 ; no es el Mario Party sin convertir: ¿un lanzador que se reconoce por su forma?
+        bcc     @si
+        lda     mj_alta                 ; ninguno: con 512 KiB de CHR, tal cual
         bne     @tam
-        clc
+@si:    clc
         rts
 @tam:   lda     #1
         sta     m45_tam
@@ -486,6 +513,303 @@ m45_cop:                                ; los 86 bytes de m45_a_nes.py para el M
         .byte   $E8, $4C, $38, $06, $00, $00, $00, $00, $A9, $48, $8D, $F2, $5F, $A9, $06, $8D
         .byte   $F3, $5F, $8D, $F1, $5F, $6C, $FC, $FF, $B5, $16, $D0, $03, $6C, $01, $00, $A9
         .byte   $6C, $85, $00, $4C, $00, $00
+
+; ---------------------------------------------------------------------------------------------------- 114: m45_gen
+; Lanzador general, reconocido por su forma (los menús de Hummer Team como el Super New Year Cart 15-in-1): en los últimos
+; 16 KiB del trozo 0 (lo que se ve en $C000-$FFFF al encender) un bucle LDA src,X / STA $pp00,X / INX / CPX #n / BCC (o
+; BNE) que copia a la RAM ($0200-$07FF) una rutina de n bytes (src en $C000-$FFFF, en la misma unidad de 2 KiB) que escribe
+; R0-R3 (LDA zz,Y o LDA zz,X y STA $6000) y acaba en JMP ($FFFC). Ese JMP ($FFFC) lee el vector con una lectura de
+; datos desde la RAM: la FPGA no puede parar ahí para cargar el trozo del juego. Se cambia en la SRAM (no en el archivo)
+; por JMP M45_AYU: la ayuda que m45_ayuda deja en la PRG-RAM del juego (con el 45, $6000-$7FFF se lee siempre) pide el
+; trozo desde la RAM ($5FF2/$5FF3 y $5FF1, como el Mario Party convertido) y luego salta por $FFFC. m45_r2 = zz + 2 (R2
+; en la RAM: su bit 5 dice qué mitad de una CHR de más de 512 KiB usa el juego). Acarreo = 0 si lo hace. No con pila:
+; la PRG-RAM es la partida.
+M45_AYU   = $7F80               ; la ayuda, en la PRG-RAM del juego (banco 0)
+m45_gen:
+        lda     #0
+        sta     m45_pp
+        sta     m45_r2
+        lda     l_cfg
+        and     #$02
+        bne     @no
+        lda     #$F8                    ; unidades $F8-$FF: 0x7C000-0x7FFFF
+        sta     m45_u
+@unidad:
+        jsr     m45_ven
+        lda     #<VENTANA
+        sta     lz_dst
+        lda     #>VENTANA
+        sta     lz_dst+1
+@pos:   ldx     #5
+@c:     ldy     m45_off,x
+        lda     (lz_dst),y
+        cmp     m45_val,x
+        bne     @sig
+        dex
+        bpl     @c
+        ldy     #9
+        lda     (lz_dst),y
+        cmp     #$90                    ; BCC
+        beq     :+
+        cmp     #$D0                    ; BNE
+        bne     @sig
+:       ldy     #5                      ; la página de la RAM
+        lda     (lz_dst),y
+        cmp     #2
+        bcc     @sig
+        cmp     #8
+        bcs     @sig
+        sta     m45_pp
+        jsr     m45_rutina
+        bcc     @si
+        lda     #0
+        sta     m45_pp
+        jsr     m45_ven
+@sig:   inc     lz_dst
+        bne     :+
+        inc     lz_dst+1
+:       lda     lz_dst+1                ; hasta $4FF5: el patrón (11 bytes) entero en la ventana
+        cmp     #>(VENTANA + $7F6)
+        bcc     @pos
+        lda     lz_dst
+        cmp     #<(VENTANA + $7F6)
+        bcc     @pos
+        inc     m45_u
+        bne     @unidad
+@no:    sec
+        rts
+@si:    clc
+        rts
+
+m45_ven:                                ; la unidad m45_u en la ventana
+        ldx     #REG_PRG
+        stx     REG_SEL
+        lda     m45_u
+        sta     REG_DAT
+        rts
+
+; La rutina que copia el bucle de (lz_dst): ¿escribe R0-R3 y acaba en JMP ($FFFC)? Si sí, ese JMP pasa a JMP M45_AYU y
+; acarreo = 0. Deja en la ventana la unidad de la rutina.
+m45_rutina:
+        jmp     @ini
+@no0:   lda     #0
+        sta     m45_r2
+        sec
+        rts
+@ini:
+        ldy     #8                      ; n: de 6 a 64 bytes
+        lda     (lz_dst),y
+        cmp     #6
+        bcc     @no0
+        cmp     #65
+        bcs     @no0
+        sta     m45_n
+        ldy     #1
+        lda     (lz_dst),y
+        sta     lz_bloques
+        iny
+        lda     (lz_dst),y              ; src en $C000-$FFFF
+        cmp     #$C0
+        bcc     @no0
+        pha
+        lsr
+        lsr
+        lsr
+        ora     #$F8
+        tax                             ; su unidad
+        pla
+        and     #$07
+        ora     #>VENTANA
+        sta     lz_bloques+1
+        lda     lz_bloques              ; la rutina (y 6 bytes más que se leen) dentro de la ventana
+        clc
+        adc     m45_n
+        lda     lz_bloques+1
+        adc     #0
+        cmp     #>(VENTANA + $800)
+        bcs     @no0
+        lda     lz_bloques
+        clc
+        adc     m45_n
+        bcc     :+
+        cmp     #$FA
+        bcs     @no0
+:       lda     #REG_PRG
+        sta     REG_SEL
+        stx     REG_DAT
+        lda     #0
+        sta     m45_r2
+        tay
+@b:     sty     m45_y
+        lda     (lz_bloques),y
+        cmp     #$B9                    ; LDA zz,Y (absoluto, zz < $100) y STA $6000
+        bne     @b5
+        iny
+        lda     (lz_bloques),y
+        tax
+        iny
+        lda     (lz_bloques),y
+        bne     @sig
+        iny
+        jsr     m45_sta
+        bne     @sig
+        beq     @zz
+@b5:    cmp     #$B5                    ; LDA zz,X y STA $6000
+        bne     @jmp
+        iny
+        lda     (lz_bloques),y
+        tax
+        iny
+        jsr     m45_sta
+        bne     @sig
+@zz:    inx                             ; R2 = zz + 2
+        inx
+        stx     m45_r2
+        jmp     @sig
+@jmp:   cmp     #$6C                    ; JMP ($FFFC), después de las escrituras de R0-R3
+        bne     @sig
+        iny
+        lda     (lz_bloques),y
+        cmp     #$FC
+        bne     @sig
+        iny
+        lda     (lz_bloques),y
+        cmp     #$FF
+        bne     @sig
+        lda     m45_r2
+        beq     @no
+        ldy     m45_y
+        lda     #$4C
+        sta     (lz_bloques),y
+        iny
+        lda     #<M45_AYU
+        sta     (lz_bloques),y
+        iny
+        lda     #>M45_AYU
+        sta     (lz_bloques),y
+        clc
+        rts
+@sig:   ldy     m45_y                   ; mientras quepa un JMP: y + 3 <= n
+        iny
+        tya
+        clc
+        adc     #3
+        cmp     m45_n
+        bcc     @b
+        beq     @b
+@no:    lda     #0
+        sta     m45_r2
+        sec
+        rts
+
+m45_sta:                                ; Z = 1 si desde (lz_bloques),y hay STA $6000
+        lda     (lz_bloques),y
+        cmp     #$8D
+        bne     :+
+        iny
+        lda     (lz_bloques),y
+        bne     :+
+        iny
+        lda     (lz_bloques),y
+        cmp     #$60
+:       rts
+
+m45_off: .byte  0, 3, 4, 6, 7, 10       ; el bucle: BD lo hi 9D 00 pp E8 E0 n 90/D0 F5
+m45_val: .byte  $BD, $9D, $00, $E8, $E0, $F5
+
+; La ayuda en la PRG-RAM del juego (banco 0, M45_AYU) si m45_gen arregló el lanzador. Corre en el juego tras las
+; escrituras de R0-R3, desde el JMP M45_AYU de la rutina de la RAM: pone en $pp00 STA $5FF1 / JMP ($FFFC) / JMP ($FFFC),
+; la vuelta en $pp06 y salta a $pp00. El JMP ($FFFC) de $pp03 entra en el OS (modo OS desde $5FF1), que carga el trozo
+; (y la mitad de la CHR) y vuelve a $pp06 con la RAM como estaba: el JMP ($FFFC) de allí lee el vector del juego.
+; El overlay corre en el banco 8 de la PRG-RAM ($7000): el cambio de banco se hace desde la zona de trabajo (T_RUT).
+m45_ayuda:
+        lda     m45_pp
+        beq     @f
+        ldx     #(TR_AYU_LEN - 1)
+@r:     lda     m45_tr_ayu,x
+        sta     T_RUT,x
+        dex
+        bpl     @r
+        ldx     #(AYU_LEN - 1)
+@c:     lda     m45_ayu,x
+        sta     T_RUT + TR_AYU_LEN,x
+        dex
+        bpl     @c
+        lda     m45_pp
+        sta     T_RUT + TR_AYU_LEN + 7
+        sta     T_RUT + TR_AYU_LEN + $11
+        sta     T_RUT + TR_AYU_LEN + $17
+        jsr     T_RUT
+@f:     rts
+m45_tr_ayu:                             ; (en T_RUT) la ayuda (detrás, en T_RUT + TR_AYU_LEN) al banco 0
+        lda     #REG_RAM_BANCO
+        sta     REG_SEL
+        lda     #0
+        sta     REG_DAT
+        ldx     #(AYU_LEN - 1)
+:       lda     T_RUT + TR_AYU_LEN,x
+        sta     M45_AYU,x
+        dex
+        bpl     :-
+        lda     #8                      ; el banco del OS (BANCO_MARCA)
+        sta     REG_DAT
+        lda     #0
+        sta     REG_SEL
+        rts
+TR_AYU_LEN = * - m45_tr_ayu
+m45_tr_r2:                              ; (en T_RUT) A = el byte X de la RAM del juego guardada (banco 9)
+        lda     #REG_RAM_BANCO
+        sta     REG_SEL
+        lda     #9
+        sta     REG_DAT
+        lda     $6000,x
+        ldy     #8
+        sty     REG_DAT
+        ldy     #0
+        sty     REG_SEL
+        rts
+TR_R2_LEN = * - m45_tr_r2
+m45_ayu:
+        .byte   $A2, $08                                ; +00 ldx #8
+        .byte   $BD, <(M45_AYU + $18), >(M45_AYU + $18) ; +02 lda M45_AYU+$18,x
+        .byte   $9D, $00, $00                           ; +05 sta $pp00,x
+        .byte   $CA, $10, $F7                           ; +08 dex / bpl +02
+        .byte   $A9, $06, $8D, $F2, $5F                 ; +0B lda #$06 / sta $5FF2
+        .byte   $A9, $00, $8D, $F3, $5F                 ; +10 lda #pp / sta $5FF3
+        .byte   $4C, $00, $00                           ; +15 jmp $pp00
+        .byte   $8D, $F1, $5F, $6C, $FC, $FF, $6C, $FC, $FF ; +18 lo que va a $pp00
+AYU_LEN = * - m45_ayu
+
+; Con el 114, en cada petición: si la CHR pasa de 512 KiB y se sabe dónde está R2 (lanzador general), la mitad de la CHR
+; que dice su bit 5 (R2 en la RAM del juego, guardada en el banco 9 de la PRG-RAM), si no es la que hay. Acarreo = 1 si
+; falla.
+m45_chr:
+        lda     mj_alta
+        beq     @ok
+        ldx     #(TR_R2_LEN - 1)
+:       lda     m45_tr_r2,x
+        sta     T_RUT,x
+        dex
+        bpl     :-
+        ldx     m45_r2
+        beq     @ok
+        jsr     T_RUT
+        and     #$20
+        beq     :+
+        lda     #1
+:       cmp     m45_mitad
+        beq     @ok
+        sta     m45_mitad
+        tax
+        lda     #64                     ; la de abajo: 512 KiB; la de encima: lo que haya
+        cpx     #0
+        beq     :+
+        lda     m45_chr8
+        sec
+        sbc     #64
+:       jmp     mj_chr
+@ok:    clc
+        rts
 
 ; ---------------------------------------------------------------------------------------------------- mj_validar
 ; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
@@ -1030,7 +1354,12 @@ mjo_recargar:
         jsr     c5_falta                ; 112 y 113: la página que falta
         bcc     @sigue
         rts
-@trozo: lda     mj_ven                  ; el trozo pedido (bit 7: pedido desde la RAM)
+@trozo: lda     mj_mapper               ; 114: la mitad de la CHR que pide R2 (lanzador general)
+        cmp     #45
+        bne     :+
+        jsr     m45_chr
+        bcs     @mal
+:       lda     mj_ven                  ; el trozo pedido (bit 7: pedido desde la RAM)
         and     #$3F
         ldx     mj_mapper               ; 114.RBF (el 45): el menú parcheado pide desde la RAM el trozo de cada juego,
         cpx     #45                     ; también el que ya está en la SRAM: entonces solo el reg 144 (borra lo

@@ -954,6 +954,8 @@ lanzar_vista:                           ; A = PPUMASK durante la carga (lanzar.s
         lda     fat_error               ; (el código de «SD read error: xx»: escanear lo borra)
         pha
         jsr     escanear                ; la partida pudo pisar las claves del orden (PRG-RAM): se rehacen
+        jsr     subir_fuente            ; y la CHR del juego, la fuente (el multijuego falla tras copiarla): sin esto, el
+        jsr     fuente_alta             ; mensaje sale con los gráficos de la ROM (pantalla apagada desde `falla`)
         pla
         sta     fat_error
         pla
@@ -2298,7 +2300,9 @@ cadena:
 ; la ranura 2 de overlays (OVL_FUENTE, eeprom.s) y los sube fuente_alta una vez montada la tarjeta; sin ellos esos tiles
 ; quedan vacíos. Pantalla apagada.
 subir_fuente:
-        lda     #0
+        lda     #0                      ; REG_CHR = 0 (tras copiar una CHR puede quedar en otro banco)
+        jsr     reg_chr
+        lda     #0                      ; (reg_chr deja Z = 0: sf_tabla lo mira)
         jsr     sf_tabla
         lda     #1
         jsr     sf_tabla

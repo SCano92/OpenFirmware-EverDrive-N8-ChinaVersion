@@ -87,6 +87,16 @@ sin «trainer» y con más de 512 KiB y hasta 4 MiB de PRG.
   0x7DCF1, 0x7D800 a cero): la copia parcheada, el bucle que la lee y R1 de la tabla (0x7DF10). La CHR se copia hasta 512
   KiB y la máscara de CHR es la de 512 KiB; si la cabecera trae más y el menú no es ese, o algún juego usa la CHR de
   encima (R2 D5), «ROM demasiado grande». El archivo no cambia y la ROM convertida sigue igual (la SRAM queda idéntica).
+- Desde la 1.3.0.40, si el menú no es el del Mario Party, `m45_gen` busca en los últimos 16 KiB del trozo 0 (sin
+  pila) un lanzador genérico: el bucle `LDA $hhll,X / STA $pp00,X / INX / CPX #n / BCC (o BNE) -11` que copia a la RAM
+  (página 2-7) una rutina que escribe R0-R3 en $6000 (`LDA $zz,Y` o `LDA $zz,X` y `STA $6000`) y salta con
+  `JMP ($FFFC)` (el Super New Year Cart 15-in-1 de Hummer Team). Cambia en la SRAM ese `JMP ($FFFC)` por `JMP $7F80`,
+  y `m45_ayuda` deja en $7F80 del banco 0 de la PRG-RAM (el que lee el juego) una ayuda de 33 bytes que escribe en
+  $pp00 `STA $5FF1 / JMP ($FFFC)` y salta allí con la vuelta en $pp06: el lanzador pide desde la RAM el trozo de $8000.
+  Como la CHR solo cabe hasta 512 KiB, `m45_chr` mira en la vuelta R2 D5 en la RAM guardada (banco 9, la dirección
+  $zz+2) y, si el juego usa la otra mitad de la CHR, copia esa mitad (`m45_mitad`) antes de volver; la copia de la CHR
+  es `mj_chr`. Sin ese lanzador, o con pila, se queda en «ROM demasiado grande», pero desde la 1.3.0.40 el OS sube otra
+  vez su fuente antes del aviso (la CHR del juego ya la había pisado y el menú salía deformado).
 - `mj_validar` manda al 114 el 45 de iNES (o NES 2.0 sin mapper alto) con más de 512 KiB de PRG y 1 MiB de CHR como
   mucho.
 
@@ -102,3 +112,5 @@ sin «trainer» y con más de 512 KiB y hasta 4 MiB de PRG.
 - `hdl/sim/tb_m45_mj.v` (114.RBF) y `tools/multijuego/simular_m45.py --rom MARIO_PARTY_114.nes --trabajo DIR` (la ROM
   convertida con `m45_a_nes.py`; o `--rom` la original y `--convertida` la convertida: la SRAM debe quedar igual): lanza los seis juegos del menú y comprueba la petición desde la RAM, la RAM y los
   registros devueltos, el trozo en la SRAM (sin copiarlo otra vez si ya estaba) y que el juego corre sin más vueltas.
+  Con `--general` y `--rom` el Super New Year Cart 15-in-1 (1.3.0.40): el lanzador genérico, la ayuda en $7F80 y la
+  mitad de la CHR que pide cada juego.

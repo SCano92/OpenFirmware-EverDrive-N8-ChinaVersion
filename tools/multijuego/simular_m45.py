@@ -2,6 +2,11 @@
 """simular_m45.py --rom MARIO_PARTY_114.nes --trabajo DIR [--os OS.BIN] [--juegos 0,1,2,3,4,5] — El multijuego del
 mapper 45 (114.RBF + mj_ovl.s) en el PC, con la ROM convertida por m45_a_nes.py (mapper 45, 1 MiB de PRG) o, desde la
 1.3.0.39, la original con --convertida (el OS arregla el menú en la SRAM, que tiene que quedar como con la convertida).
+Desde la 1.3.0.40 también un menú con el lanzador general (m45_gen en mj_ovl.s; el Super New Year Cart 15-in-1):
+  simular_m45.py --rom NEW_YEAR.nes --general --trabajo DIR --juegos 0,1,2
+con --general el cursor es $61, la vuelta $0306 (la página del lanzador + 6) y la SRAM del trozo 0 debe ser la de la ROM
+con el JMP ($FFFC) de la rutina que copia el bucle cambiado por JMP $7F80 (parche_general, lo mismo que hace el OS); con
+CHR de más de 512 KiB, tras cada petición la SRAM CHR debe tener la mitad que dice R2 D5.
 
 Arranca el OS (sin la BIOS, como simular_cb.py), abre la ROM desde el menú y sigue a la CPU con un modelo del 114.RBF:
 el 45 de hdl/rtl/mapper_45mj.v (R0-R3 seguidos en $6000 hasta que R3 D6 los bloquea, página de 8 bits; registros
@@ -25,6 +30,7 @@ p.add_argument('--rom', required=True)
 p.add_argument('--trabajo', required=True)
 p.add_argument('--os', default=str(RAIZ / 'os/build/OS.BIN'))
 p.add_argument('--juegos', default='0,1,2,3,4,5')
+p.add_argument('--general', action='store_true', help='lanzador general (1.3.0.40): cursor $61, vuelta $0306')
 p.add_argument('--convertida', help='con --rom la original: la convertida por m45_a_nes.py, que la SRAM debe igualar '
                '(el OS arregla el menú en la SRAM; desde la 1.3.0.39)')
 a = p.parse_args()
@@ -33,10 +39,53 @@ t.mkdir(parents=True, exist_ok=True)
 rom = pathlib.Path(a.rom).read_bytes()
 PRG = rom[16:16 + rom[4] * 16384]
 CHR = rom[16 + len(PRG):16 + len(PRG) + rom[5] * 8192]
+CHR_ENTERA = CHR
 if a.convertida:                                         # lo que tiene que quedar en la SRAM: lo de la convertida
     conv = pathlib.Path(a.convertida).read_bytes()
     PRG = conv[16:16 + conv[4] * 16384]
     CHR = conv[16 + len(PRG):16 + len(PRG) + conv[5] * 8192]
+
+
+def parche_general(prg):
+    """Lo que hace m45_gen (mj_ovl.s) en el trozo 0: el bucle BD lo hi 9D 00 pp E8 E0 n 90/D0 F5 en 0x7C000-0x7FFFF que
+    copia a la RAM una rutina con LDA zz,Y / LDA zz,X y STA $6000 seguida de JMP ($FFFC): ese JMP pasa a JMP $7F80.
+    Devuelve (prg cambiada, pp, zz + 2) o None."""
+    t = bytearray(prg[:0x80000])
+    for u in range(0xF8, 0x100):
+        for o in range(0x7F6):
+            i = u * 0x800 + o
+            b = t[i:i + 11]
+            if not (b[0] == 0xBD and b[3] == 0x9D and b[4] == 0 and b[6] == 0xE8 and b[7] == 0xE0 and b[10] == 0xF5
+                    and b[9] in (0x90, 0xD0) and 2 <= b[5] < 8 and 6 <= b[8] <= 64 and b[2] >= 0xC0):
+                continue
+            n, src = b[8], 0x7C000 + ((b[2] << 8 | b[1]) - 0xC000)
+            if (src & 0x7FF) + n + 6 > 0x800:
+                continue
+            r2 = 0
+            for y in range(n - 2):
+                c = t[src + y:src + y + 6]
+                if c[0] == 0xB9 and c[2] == 0 and c[3:6] == b'\x8d\x00\x60':
+                    r2 = (c[1] + 2) & 0xFF
+                elif c[0] == 0xB5 and c[2:5] == b'\x8d\x00\x60':
+                    r2 = (c[1] + 2) & 0xFF
+                elif c[:3] == b'\x6c\xfc\xff':
+                    if not r2:
+                        break
+                    t[src + y:src + y + 3] = b'\x4c\x80\x7f'
+                    return bytes(t) + prg[0x80000:], b[5], r2
+    return None
+
+
+GEN = None
+if a.general:
+    GEN = parche_general(PRG)
+    assert GEN, 'la ROM no tiene el lanzador general'
+    PRG = GEN[0]
+    print(f'parche general: lanzador en la página ${GEN[1]:02X} de la RAM, R2 en ${GEN[2]:02X}')
+AYUDA = bytes([0xA2, 8, 0xBD, 0x98, 0x7F, 0x9D, 0, GEN[1], 0xCA, 0x10, 0xF7, 0xA9, 6, 0x8D, 0xF2, 0x5F, 0xA9, GEN[1], 0x8D,
+               0xF3, 0x5F, 0x4C, 0, GEN[1], 0x8D, 0xF1, 0x5F, 0x6C, 0xFC, 0xFF, 0x6C, 0xFC, 0xFF]) if GEN else None
+CURSOR, VUELTA = (0x61, GEN[1] * 256 + 6) if GEN else (0x0E, 0x0648)
+ALTA = len(CHR_ENTERA) > 0x80000
 NOMBRE = 'Mario Party.nes'
 RBF114 = b'RBF114' + bytes(range(256)) * 8
 
@@ -251,13 +300,14 @@ for k, juego in enumerate(int(x) for x in a.juegos.split(',')):
     print('       registros de la FPGA:', ' '.join(f'{k}={v:02X}' for k, v in sorted(m.fpga.items())))
     m.correr(3_000_000, nmi_cada=9000)                   # el menú de la ROM
     comprobar(m.juego() and not m.vueltas and m.ex[3] == 0xB0, f'el menú de la ROM corre en el trozo 0 (PC ${m.cpu.pc:04X})')
-    m.ram[0x0E] = juego
+    m.ram[CURSOR] = juego
     cargas = m.cargas
-    m.pad = 0x10
-    m.correr(100_000, nmi_cada=9000)
+    m.pad = 0x10                                         # (un juego del trozo cargado vuelve enseguida: sin copia)
+    r = m.correr(100_000, lambda m: m.vueltas and m.juego() and m.cpu.pc == VUELTA, nmi_cada=9000)
     m.pad = 0
     # 1. la petición desde la RAM y la vuelta a la RAM
-    r = m.correr(80_000_000, lambda m: m.vueltas and m.juego() and m.cpu.pc == 0x0648, nmi_cada=9000)
+    if r != 'parada':
+        r = m.correr(80_000_000, lambda m: m.vueltas and m.juego() and m.cpu.pc == VUELTA, nmi_cada=9000)
     esperado = m.antes[5][1] >> 6 if m.antes else None
     ok = r == 'parada' and m.vueltas[0][:2] == (esperado, 1) and m.trozo == esperado
     comprobar(ok, f'juego {juego}: el lanzador pide el trozo {m.vueltas[0][0] if m.vueltas else "?"} desde la RAM ({r})')
@@ -265,9 +315,15 @@ for k, juego in enumerate(int(x) for x in a.juegos.split(',')):
         ram0, a0, x0, y0, s0, ex0, r0 = m.antes
         dif = [i for i in range(0x800) if m.ram[i] != ram0[i] and not (0x100 + s0 - 50 <= i <= 0x100 + s0)]
         comprobar(not dif and (m.cpu.a, m.cpu.x, m.cpu.y, m.cpu.s) == (a0, x0, y0, s0) and m.ex == ex0 and m.r == r0,
-                  f'juego {juego}: vuelve a $0648 con la RAM, A, X, Y, S y el mapper como estaban ({len(dif)} bytes distintos)')
+                  f'juego {juego}: vuelve a ${VUELTA:04X} con la RAM, A, X, Y, S y el mapper como estaban ({len(dif)} bytes distintos)')
         comprobar(bytes(m.prgrom) == PRG[esperado * 0x80000:(esperado + 1) * 0x80000],
                   f'juego {juego}: el trozo {esperado} en la SRAM PRG')
+        if GEN:
+            mitad = (m.ex[2] >> 5) & 1 if ALTA else 0
+            ch = CHR_ENTERA[mitad * 0x80000:(mitad + 1) * 0x80000]
+            comprobar(bytes(m.chr[:len(ch)]) == ch, f'juego {juego}: R0-R3 = {" ".join(f"{x:02X}" for x in m.ex)}, '
+                      f'en la SRAM CHR la mitad {"de encima" if mitad else "de abajo"} de la CHR')
+            comprobar(bytes(m.prgram[0x1F80:0x1FA1]) == AYUDA, f'juego {juego}: la ayuda en $7F80 de la PRG-RAM')
         comprobar((m.cargas == cargas) == (esperado == 0),
                   f'juego {juego}: {"sin copiar el trozo otra vez" if esperado == 0 else "copiado"} ({m.cargas - cargas} copias)')
     # 2. el salto al juego y el juego
