@@ -113,15 +113,26 @@ reset:
         lda     #0
         sta     PPUCTRL                 ; sin NMI
         sta     PPUMASK                 ; sin dibujar
-        sta     APU_DMC                 ; sin IRQ del DMC
-        sta     APU_EST                 ; canales callados
-        lda     #$40
-        sta     APU_CONT                ; sin IRQ de la secuencia de la APU
-        bit     APU_EST                 ; borrar IRQ pendientes
         lda     #9
         sta     REG_SEL
         lda     #REG9_OS
         sta     REG_DAT
+
+        ; La APU. En una parada del multijuego o de la caché (110-117: la FPGA tiene algo pendiente) el juego sigue
+        ; después y solo enciende los canales al empezar: desde la 1.3.0.44 no se tocan ni los canales ni $4010 ni $4017
+        ; (antes se quedaba mudo). Solo se para el DMC ($4015 = $0F: los otros cuatro siguen encendidos), porque su DMA
+        ; repite lecturas de la CPU y el OS lee la SD. En el resto de entradas, todo callado como siempre.
+        ldx     #$0F
+        lda     MJ_PEND
+        cmp     #$4D
+        beq     @apu
+        lda     #0
+        sta     APU_DMC                 ; sin IRQ del DMC
+        lda     #$40
+        sta     APU_CONT                ; sin IRQ de la secuencia de la APU
+        bit     APU_EST                 ; borrar IRQ pendientes (en una parada no: la del juego le sigue tocando a él)
+        ldx     #0                      ; canales callados
+@apu:   stx     APU_EST                 ; (escribir $4015 borra también la IRQ del DMC)
 
         ; vectores propios en la RAM (la BIOS dejó los suyos al copiar su página $FC00)
         lda     #<nada                  ; NMI provisional (está apagada) hasta tener la de verdad

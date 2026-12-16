@@ -51,13 +51,28 @@ Es el mismo `mapper_mmc5.v` con `CACHE = 2` (macro `N8_RBF_117`, que además def
 - **El OS** (`c5_inicial5`, `c5_cargar` con páginas de 8 KiB, `c5_meter` con `c5_k`): sin perfil, la PRG 0-62 y la última
   (la de $5117 = $FF al encender) en el hueco 63 y la CHR 0-63. Lo que cabe entero (PRG o CHR de 512 KiB o menos) se
   copia de una vez y la tabla lo refleja con máscara; lo que no cabe, hueco a hueco.
-- **El perfil** (`EDFC/SAVE/<juego>.sc5`, un sector: `N8C5`, prg16, chr8 y en +16 la página de cada hueco): al lanzar, el
+- **El perfil** (`EDFC/CACHE/<juego>.sc5` desde la 1.3.0.44; en la 1.3.0.43, `EDFC/SAVE`, que es de las partidas; la
+  carpeta se crea si falta; un sector: `N8C5`, prg16, chr8 y en +16 la página de cada hueco): al lanzar, el
   OS lo busca o lo crea (con el nombre de la partida y la extensión `.sc5`; los datos de la partida del juego se guardan
   y se reponen) y apunta su sector en el banco 8 ($6278: $C5 + el sector). Cada página que falta reescribe el perfil con
   lo que hay en la caché. La siguiente vez la caché empieza con eso (la última página siempre en el hueco 63, para los
   vectores): sin las paradas del principio. Si la tarjeta no deja crearlo, se juega igual, sin perfil.
+- **Perfil inicial (1.3.0.44).** `tools/multijuego/bancos_a_sc5.py MEDICION.bancos.gz SALIDA.sc5 --buscar` hace el perfil
+  a partir de una medición de bancos de EmuDrive: en los 63 huecos, las páginas de PRG en el orden en que el juego las usa
+  por primera vez, mejoradas con cambios de una en una contra un modelo del reloj de `c5_meter`; en la CHR, las páginas
+  usadas. Se copia a la SD como `EDFC/CACHE/<nombre de la ROM sin la extensión>.sc5`. Con la medición del Crossover
+  (4,9 min, 80 páginas de PRG): 26 cargas de PRG en el modelo, frente a 84 sin perfil. El OS lo sigue reescribiendo con
+  lo que haya en la caché en cada carga.
+- **El sonido en las paradas (1.3.0.44).** Hasta la 1.3.0.43 cada parada entraba por el arranque del OS, que callaba la
+  APU ($4015 = 0, $4010 = 0, $4017 = $40), y el trozo de la pila escribía $FF en $4017 al volver: los juegos que encienden
+  los canales una sola vez (el Crossover, Zelda LoL) se quedaban mudos tras la primera carga. Ahora, si la FPGA tiene algo
+  pendiente ($5FF8 = $4D: paradas de los 110-117), `arranque.s` solo escribe $4015 = $0F (para el DMC, cuya DMA repite
+  lecturas de la CPU mientras el OS lee la SD; los otros cuatro canales siguen encendidos) y el trozo de la pila ya no
+  toca $4017 (BIT $0000; el 228 sigue con su escritura de banco). Durante la pantalla negra de la carga puede seguir
+  sonando la última nota.
 - Pruebas: `hdl/sim/tb_cache5_8k.v` y `tools/multijuego/simular_c5.py` (el juego con la caché contra el MMC5 leyendo el
-  archivo; la primera vez 51 paradas en 2400 cuadros, la segunda, con el perfil, ninguna).
+  archivo; la primera vez 51 paradas en 2400 cuadros, la segunda, con el perfil, ninguna; desde la 1.3.0.44 comprueba
+  también que en las paradas solo se escribe $4015 = $0F en la APU, y con `--perfil` empieza con un perfil inicial).
 
 ## 113.RBF: mapper 63 (Powerful 250-in-1)
 

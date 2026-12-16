@@ -26,7 +26,8 @@
 ; página, la FPGA lo para y mj_recargar (c5_falta) elige un hueco con un reloj (se salta los que tienen el bit de uso
 ; encendido: $5FE0-$5FEB), saca de la tabla la página que había, copia la nueva y sigue el juego con su PPUCTRL ($5FFA).
 ; Desde la 1.3.0.43 el MMC5 grande va al 117.RBF (CACHE = 2): la PRG en páginas de 8 KiB (64 huecos), y el contenido de la
-; caché se guarda en EDFC/SAVE/<juego>.sc5 para empezar con él la vez siguiente (c5_inicial5, c5_perfil_abrir/grabar).
+; caché se guarda en EDFC/CACHE/<juego>.sc5 (hasta la 1.3.0.43, en EDFC/SAVE) para empezar con él la vez siguiente
+; (c5_inicial5, c5_perfil_abrir/grabar).
 ; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 113, 114, 115, 116 o 117 (l_grande), o L_TAM.
 ;
 ; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
@@ -48,7 +49,7 @@
         .export mj_ok
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
         .import l_grande, l_trainer, l_cfg
-        .import pt_buscar, crear, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
+        .import pt_buscar, crear, pt_carp, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
         .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
         .importzp clus, sd_lba, pp
         .import u_es, u_pd, u_ps, u_cd, u_cs, tz
@@ -102,7 +103,7 @@ mj_pedido:  .res 1
 mj_ven:     .res 7              ; copia de $5FF9-$5FFF
 c5_ref:     .res 16             ; copia de los bits de uso
 c5_k:       .res 1              ; c5_meter: c5_y, más 2 con el MMC5
-pf_guarda:  .res 14             ; c5_perfil_abrir: pt_lba .. pt_sect_nueva
+pf_guarda:  .res 24             ; c5_perfil_abrir: pt_carp .. pt_sect_nueva
 c5_pagina:  .res 1
 c5_hueco:   .res 1
 c5_bit:     .res 1
@@ -1213,7 +1214,7 @@ c5_inicial:
 
 ; ---- 117.RBF (el MMC5 de más de 512 KiB de PRG o de CHR): páginas de PRG de 8 KiB (64 huecos) y de CHR de 8 KiB (64).
 ; c5_pag: 0-63 = la página de PRG de cada hueco, 64-127 = la de CHR con el bit 7 ($FF = ninguna). Sin perfil, la PRG
-; 0-62 y la última (la de $5117 = $FF al encender) en el hueco 63, y la CHR 0-63; con perfil (EDFC/SAVE/<juego>.sc5, el
+; 0-62 y la última (la de $5117 = $FF al encender) en el hueco 63, y la CHR 0-63; con perfil (EDFC/CACHE/<juego>.sc5, el
 ; contenido de la caché la última vez: c5_perfil_abrir), lo que diga. Una PRG o una CHR que cabe entera (512 KiB o
 ; menos) se copia de una vez y su tabla la refleja con máscara; lo que no cabe se copia hueco a hueco.
 c5_inicial5:
@@ -1366,23 +1367,29 @@ c5_ultima:
         rts
 
 ; ---------------------------------------------------------------------------------------------------- 117: el perfil
-; EDFC/SAVE/<juego>.sc5 (el nombre de la partida, partida.s, con la extensión .sc5), un sector: +0 "N8C5", +4 prg16,
+; EDFC/CACHE/<juego>.sc5 (la carpeta se crea si falta; hasta la 1.3.0.43, EDFC/SAVE; el nombre de la partida, partida.s,
+; con la extensión .sc5), un sector: +0 "N8C5", +4 prg16,
 ; +5 chr8, +16 c5_pag (128). Lo abre (o lo crea) c5_perfil_abrir al lanzar y deja su sector en el banco 8 (PERFIL); cada
 ; página que falta (c5_falta) lo reescribe con lo que hay ahora en la caché (c5_perfil_grabar). Al volver a lanzar el
 ; juego, la caché empieza con lo que tenía (sin las paradas del principio). Los datos de la partida del juego (pt_lba ..
 ; pt_sect_nueva) y la extensión se guardan y se reponen: la partida con pila sigue siendo la suya.
 PERFIL    = $6278               ; banco 8 (con pila, en el hueco libre entre N8GT y N8GG): +0 = $C5 si +1..+4 = el sector
-PF_GUARDA = 14                  ; pt_lba (4), pt_idx (1), pt_clus (4), pt_tam (4) y pt_sect_nueva (1), seguidos
+PF_GUARDA = 24                  ; pt_carp (2), pt_dclus (4), pt_eclus (4), pt_lba (4), pt_idx (1), pt_clus (4), pt_tam (4) y
+                                ; pt_sect_nueva (1), seguidos (partida.s)
 
 c5_perfil_abrir:
         lda     #0
         sta     PERFIL
         sta     pt_eep
         ldx     #PF_GUARDA - 1
-:       lda     pt_lba,x
+:       lda     pt_carp,x
         sta     pf_guarda,x
         dex
         bpl     :-
+        lda     #<n_cache               ; 1.3.0.44: el perfil, en EDFC/CACHE (EDFC/SAVE es de las partidas)
+        sta     pt_carp
+        lda     #>n_cache
+        sta     pt_carp+1
         ldy     #'C'
         ldx     #'5'
         jsr     pf_ext
@@ -1455,9 +1462,9 @@ c5_perfil_abrir:
         bpl     @c
         lda     c5_i
         sta     c5_pag+63
-@fin:   ldx     #PF_GUARDA - 1          ; la partida del juego, como estaba
+@fin:   ldx     #PF_GUARDA - 1          ; la partida del juego y la carpeta (EDFC/SAVE), como estaban
 :       lda     pf_guarda,x
-        sta     pt_lba,x
+        sta     pt_carp,x
         dex
         bpl     :-
         ldy     #'R'
@@ -1837,6 +1844,7 @@ c176_ventana:
 c176_tam: .byte 16, 8, 1, 2             ; páginas de la ventana en los modos 1-4 (256, 128, 16 y 32 KiB)
 
 c5_mask: .byte 31, 63, 63, 63           ; por c5_k: PRG y CHR (63, 162, 176) y PRG y CHR del MMC5 (117)
+n_cache: .byte "CACHE      "    ; EDFC/CACHE: los perfiles de la caché del 117 (<juego>.sc5)
 c5_roff: .byte 0, 4, 0, 8
 c5_poff: .byte 0, 32, 0, 64
 bits:    .byte 1, 2, 4, 8, 16, 32, 64, 128
@@ -1886,8 +1894,8 @@ mjo_recargar:
         bpl     @s
         lda     mj_mapper
         sta     T_STUB + (st_map - stub)
-        lda     mj_mapper               ; el 228 (110.RBF): la escritura que eligió el banco; el 268 y el MMC5 no la
-        cmp     #228                    ; necesitan (se queda la de $4017 de la plantilla)
+        lda     mj_mapper               ; el 228 (110.RBF): la escritura que eligió el banco; los demás no la
+        cmp     #228                    ; necesitan (se queda el BIT $0000 de la plantilla)
         bne     @ctrl
         lda     mj_ven+1
         sta     T_STUB + (st_dir - stub)
@@ -1895,6 +1903,8 @@ mjo_recargar:
         sta     T_STUB + (st_dir - stub) + 1
         lda     mj_ven+3
         sta     T_STUB + (st_dato - stub)
+        lda     #$8D                    ; STA
+        sta     T_STUB + (st_op - stub)
 @ctrl:  jsr     c5_es                   ; con la caché (112, 113, 115): su PPUCTRL ($5FFA; con la NMI) y su PPUMASK; los
         bne     :+                      ; demás, 0 como hasta ahora
         lda     mj_ven+1
@@ -1979,12 +1989,11 @@ stub:
 st_map = * + 1
         lda     #0
         sta     REG_DAT
-        lda     #$FF
-        sta     $4017                   ; APU: sin IRQ de la secuencia
-st_dato = * + 1
-        lda     #$FF
+st_dato = * + 1                         ; el 228: la escritura que eligió el banco (st_op = STA); los demás, nada: BIT $0000
+        lda     #$FF                    ; (hasta la 1.3.0.43 aquí se escribía $FF en $4017, la secuencia de la APU: desde la
+st_op:                                  ; 1.3.0.44 una parada no toca el sonido del juego, arranque.s)
 st_dir = * + 1
-        sta     $4017
+        bit     a:$0000
 st_s = * + 1
         ldx     #$FD
         txs

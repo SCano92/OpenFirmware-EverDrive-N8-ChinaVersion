@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """simular_c5.py --rom SMBC.nes --trabajo DIR [--os OS.BIN] [--cuadros 2400] — El MMC5 grande (117.RBF + mj_ovl.s: la caché
-de bancos con la PRG en páginas de 8 KiB, y el perfil de la caché en EDFC/SAVE/<juego>.sc5) en el PC, con la ROM tal cual
+de bancos con la PRG en páginas de 8 KiB, y el perfil de la caché en EDFC/CACHE/<juego>.sc5) en el PC, con la ROM tal cual
 (Super Mario Bros. Crossover: MMC5, 1 MiB de PRG, 1 MiB de CHR, 32 KiB de PRG-RAM, sin pila).
 
 Arranca el OS (sin la BIOS), abre la ROM desde el menú y sigue a la CPU con un modelo del 117.RBF: los registros del MMC5 de
@@ -15,9 +15,14 @@ Comprueba:
   2. el juego corre los cuadros pedidos con la caché: cada lectura de la ROM da el byte del archivo, ninguna cae en una
      ventana sin su página, y cada 60 cuadros la CPU, la RAM, la PRG-RAM, la ExRAM, las tablas de nombres y la paleta son
      las del modelo directo;
-  3. EDFC/SAVE/<juego>.sc5 existe y tiene la caché de ahora (firma, tamaños y la página de cada hueco);
+  3. EDFC/CACHE/<juego>.sc5 existe y tiene la caché de ahora (firma, tamaños y la página de cada hueco), y en EDFC/SAVE no
+     hay nada (ni perfil ni partida);
   4. RESET y otra vez el juego: la caché empieza con lo del perfil (la última página en el hueco 63) y el juego vuelve a
      correr igual que sin caché, con menos paradas que la primera vez.
+Desde la 1.3.0.44 también: en las paradas el OS no toca el sonido del juego. Las únicas escrituras en la APU ($4000-$4013,
+$4015, $4017) desde el modo OS o desde el trozo de la pila son $4015 = $0F (el DMC parado), una por parada.
+Con --perfil ARCHIVO.sc5 (bancos_a_sc5.py) la tarjeta ya lleva ese perfil en EDFC/CACHE: la primera vez la caché empieza
+con él.
 La ROM no va en el repositorio: se pasa como archivo.
 """
 import argparse, os, pathlib, subprocess, sys, time
@@ -32,6 +37,7 @@ p.add_argument('--trabajo', required=True)
 p.add_argument('--os', default=str(RAIZ / 'os/build/OS.BIN'))
 p.add_argument('--cuadros', type=int, default=2400)
 p.add_argument('--cuadros2', type=int, default=900, help='cuadros de la segunda vez (con el perfil)')
+p.add_argument('--perfil', help='un perfil inicial (.sc5) en EDFC/CACHE antes de la primera vez')
 a = p.parse_args()
 t = pathlib.Path(a.trabajo)
 t.mkdir(parents=True, exist_ok=True)
@@ -67,7 +73,11 @@ subprocess.run(['mkfs.fat', '-F', '16', '-s', '4', '--offset', '8192', '-n', 'N8
                 str((64 * 2048 - 8192) // 2)], check=True, stdout=subprocess.DEVNULL)
 os.environ['MTOOLS_SKIP_CHECK'] = '1'
 dest = f'{img}@@{8192 * 512}'
-subprocess.run(['mmd', '-i', dest, '::EDFC', '::EDFC/MAPS'], check=True)       # sin EDFC/SAVE: el OS la crea
+subprocess.run(['mmd', '-i', dest, '::EDFC', '::EDFC/MAPS'], check=True)       # sin EDFC/SAVE ni CACHE: el OS la crea
+if a.perfil:
+    subprocess.run(['mmd', '-i', dest, '::EDFC/CACHE'], check=True)
+    subprocess.run(['mcopy', '-i', dest, a.perfil, '::EDFC/CACHE/' + NOMBRE.rsplit('.', 1)[0] + '.sc5'], check=True)
+    PERFIL0 = pathlib.Path(a.perfil).read_bytes()
 osdir = pathlib.Path(a.os).parent
 for n, datos in (('EDFC/OS.BIN', pathlib.Path(a.os).read_bytes()), ('EDFC/MAPS/255.RBF', b'RBF255' + bytes(2048)),
                  ('EDFC/MAPROUT.BIN', (edfc / 'MAPROUT.BIN').read_bytes()), ('EDFC/LANG.BIN', (osdir / 'LANG.BIN').read_bytes()),
@@ -262,6 +272,7 @@ class N8(Maquina, MMC5):
         self.c_idx = 0
         self.pend = 0
         self.paradas = []          # (página pedida, dirección de vuelta)
+        self.apu_os = []           # escrituras en la APU desde el modo OS o desde el trozo de la pila (dirección, dato)
         self.basura = []           # lecturas de la ROM de una ventana sin su página
         self.malas = []            # lecturas de la ROM con un byte que no es el del archivo
         self.borrar()
@@ -365,6 +376,8 @@ class N8(Maquina, MMC5):
         return super().rd(a)
 
     def wr(self, a, v):
+        if 0x4000 <= a <= 0x4017 and a not in (0x4014, 0x4016) and (not self.juego() or 0x100 <= self.cpu.pc < 0x200):
+            self.apu_os.append((a, v))
         if self.juego():
             if 0x2000 <= a < 0x4000:
                 if a & 7 == 0:
@@ -519,6 +532,7 @@ def jugar(cuadros, guion):
     d.ppu_buf = m.ppu_buf
     m.ppu_ctrl_j, m.ppu_mask_j = m.ppu_ctrl, m.ppu_mask
     n0 = len(m.paradas)
+    m.apu_os.clear()
     guion = sorted(guion)
     distinto = None
     mal = 0
@@ -557,6 +571,11 @@ def jugar(cuadros, guion):
         if cuadro % 300 == 299:
             print(f'       cuadro {cuadro + 1}: {len(m.paradas) - n0} paradas, PC ${m.cpu.pc:04X} '
                   f'({time.time() - t0:.0f} s)', flush=True)
+    apu = [x for x in m.apu_os if x != (0x4015, 0x0F)]
+    comprobar(not apu and len(m.apu_os) == len(m.paradas) - n0,
+              f'el sonido en las paradas: {len(m.apu_os) - len(apu)} escrituras $4015 = $0F en {len(m.paradas) - n0} '
+              f'paradas; '
+              f'otras: {len(apu)} {[(hex(d), hex(v)) for d, v in apu[:6]]}')
     return distinto, len(m.paradas) - n0
 
 
@@ -565,10 +584,16 @@ t0 = time.time()
 r = lanzar()
 comprobar(r == 'parada' and m.juego(), f'lanzado con el 117.RBF: mapper {m.mapper} ({r})')
 pr, ch = huecos()
-comprobar(pr == list(range(63)) + [PRG8 - 1] and ch == list(range(64)),
-          f'la tabla: la PRG 0-62 y la {PRG8 - 1} en el hueco 63, la CHR 0-63 (sin perfil)')
-ok = all(bytes(m.prgrom[h << 13:(h + 1) << 13]) == PRG[pr[h] << 13:(pr[h] + 1) << 13] for h in range(64))
-ok = ok and all(bytes(m.chr[h << 13:(h + 1) << 13]) == CHR[ch[h] << 13:(ch[h] + 1) << 13] for h in range(64))
+if a.perfil:
+    esp_pr = [x if x != 0xFF else None for x in PERFIL0[16:80]]
+    esp_ch = [x & 0x7F if x != 0xFF else None for x in PERFIL0[80:144]]
+    comprobar(pr == esp_pr and ch == esp_ch, f'la tabla: la del perfil inicial ({a.perfil})')
+else:
+    comprobar(pr == list(range(63)) + [PRG8 - 1] and ch == list(range(64)),
+              f'la tabla: la PRG 0-62 y la {PRG8 - 1} en el hueco 63, la CHR 0-63 (sin perfil)')
+ok = all(pr[h] is None or bytes(m.prgrom[h << 13:(h + 1) << 13]) == PRG[pr[h] << 13:(pr[h] + 1) << 13] for h in range(64))
+ok = ok and all(ch[h] is None or bytes(m.chr[h << 13:(h + 1) << 13]) == CHR[ch[h] << 13:(ch[h] + 1) << 13]
+                for h in range(64))
 comprobar(ok, 'en la SRAM: cada hueco con su página del archivo')
 dist, par1 = jugar(a.cuadros, GUION)
 paginas = sorted(set(pg for pg, _ in m.paradas))
@@ -580,11 +605,12 @@ pr1, ch1 = huecos()
 
 # ---- el perfil en la tarjeta
 img.write_bytes(bytes(m.sd.img))
-r = subprocess.run(['mdir', '-b', '-i', dest, '::EDFC/SAVE'], capture_output=True, text=True)
+r = subprocess.run(['mdir', '-b', '-i', dest, '::EDFC/CACHE'], capture_output=True, text=True)
 sc5 = [l for l in r.stdout.split('\n') if l.lower().endswith('.sc5')]
-comprobar(len(sc5) == 1 and 'Crossover' in sc5[0], f'EDFC/SAVE: {[l.split("/")[-1] for l in r.stdout.split(chr(10)) if l]}')
-srm = [l for l in r.stdout.split('\n') if l.lower().endswith('.srm')]
-comprobar(not srm, 'sin pila: ninguna partida .srm')
+comprobar(len(sc5) == 1 and 'Crossover' in sc5[0], f'EDFC/CACHE: {[l.split("/")[-1] for l in r.stdout.split(chr(10)) if l]}')
+r = subprocess.run(['mdir', '-b', '-i', dest, '::EDFC/SAVE'], capture_output=True, text=True)
+save = [l for l in r.stdout.split('\n') if l.lower().endswith(('.srm', '.sc5'))]
+comprobar(not save, f'EDFC/SAVE sin perfil ni partida (sin pila): {save}')
 if sc5:
     f = t / 'perfil.sc5'
     subprocess.run(['mcopy', '-o', '-i', dest, '::' + sc5[0].split('::')[-1].lstrip('/'), str(f)], check=True)
@@ -613,6 +639,9 @@ m.basura.clear(); m.malas.clear()
 dist, par2 = jugar(a.cuadros2, GUION2)
 comprobar(dist is None and not m.basura and not m.malas,
           f'{a.cuadros2} cuadros con el perfil: igual que sin caché ({dist or "nada distinto"})')
-comprobar(par2 < par1, f'con el perfil, menos paradas: {par2} (la primera vez, {par1})')
+if a.perfil:
+    comprobar(par2 <= par1, f'con el perfil guardado, no más paradas: {par2} (la primera vez, con el inicial, {par1})')
+else:
+    comprobar(par2 < par1, f'con el perfil, menos paradas: {par2} (la primera vez, {par1})')
 print(f'fallos: {fallos} ({time.time() - t0:.0f} s)')
 sys.exit(1 if fallos else 0)
