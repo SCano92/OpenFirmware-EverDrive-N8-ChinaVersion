@@ -33,6 +33,7 @@
 ; OS cambia en la SRAM (no en el archivo) la fuente de esa rutina por un JMP a una copia en un hueco libre del banco $FF
 ; (y del $1FF, que se ve en $E000 cuando el lanzador cambia A21): el cambio de banco pasa a la ROM y la caché para con
 ; normalidad antes de la copia. Solo si los bytes son los del 160-in-1 (c176_parche); entonces también submapper 3.
+; Al lanzar un juego del 160-in-1, su ventana (c176_ventana) se carga entera y el reloj no la saca (1.3.0.41).
 ;
 ; El trozo k empieza en el byte 16 + k x 512 KiB del archivo (sector k x 1024, tras los 16 de la cabecera) y la CHR en
 ; el 16 + PRG (sector PRG / 512): se busca el sector recorriendo los tramos de clústeres y se copia con `bloque` de
@@ -82,6 +83,8 @@ m45_r2:     .res 1              ; 114 (lanzador general): dirección de R2 en la
 m45_pp:     .res 1              ; 114 (lanzador general): página de la RAM del lanzador (0 = no hay arreglo general)
 c5_pag:     .res 96             ; 112: la página de cada hueco (0-31 PRG, 32-95 CHR con el bit 7; $FF = ninguna que sacar)
 c5_mano:    .res 2              ; 112: el siguiente hueco del reloj (PRG, CHR)
+c176_lo:    .res 1              ; 115, el 160-in-1: la primera página de la ventana del juego elegido
+c176_n:     .res 1              ; y cuántas (0 = aún no se sabe: el reloj puede sacar cualquiera)
 
         .segment "FDSBSS"
 mj_salto:   .res 2              ; sectores del archivo que faltan por saltar hasta el primero que se copia
@@ -95,6 +98,9 @@ c5_bit:     .res 1
 c5_vueltas: .res 1
 c5_i:       .res 1
 m45_tam:    .res 1              ; 114: 1 = la ROM no se puede jugar (m45_parche)
+c5_pide:    .res 1              ; c5_meter: la página
+c5_y:       .res 1              ; y 0 PRG / 1 CHR
+c176_k:     .res 1
 m45_u:      .res 1              ; 114: m45_gen
 m45_n:      .res 1
 m45_y:      .res 1
@@ -122,6 +128,7 @@ mjo_inicial:
         sta     m45_mitad
         sta     m45_r2
         sta     m45_pp
+        sta     c176_n
         lda     l_chr8
         sta     m45_chr8
         lda     l_chr8                  ; 114 (el 45): CHR de hasta 1 MiB; el 114.RBF ve 512 KiB: se copian esos y la
@@ -762,6 +769,7 @@ m45_tr_r2:                              ; (en T_RUT) A = el byte X de la RAM del
         sta     REG_SEL
         lda     #9
         sta     REG_DAT
+tr_r2_lda:
         lda     $6000,x
         ldy     #8
         sty     REG_DAT
@@ -769,6 +777,7 @@ m45_tr_r2:                              ; (en T_RUT) A = el byte X de la RAM del
         sty     REG_SEL
         rts
 TR_R2_LEN = * - m45_tr_r2
+TR_R2_HI  = tr_r2_lda + 2 - m45_tr_r2   ; el byte alto de la dirección que lee
 m45_ayu:
         .byte   $A2, $08                                ; +00 ldx #8
         .byte   $BD, <(M45_AYU + $18), >(M45_AYU + $18) ; +02 lda M45_AYU+$18,x
@@ -1269,18 +1278,50 @@ c5_falta:
         sta     c5_ref,x
         dex
         bpl     @r
-        lda     #96                     ; como mucho dos vueltas del reloj
-        sta     c5_vueltas
         ldy     #0                      ; Y = 0 PRG, 1 CHR (el 63 y el 176: siempre PRG)
         lda     mj_mapper
         cmp     #63
-        beq     @busca
+        beq     @prg
         cmp     #176
-        beq     @busca
-        lda     mj_ven
-        bpl     @busca
+        bne     :+
+        jsr     c176_ventana            ; el 160-in-1: la ventana del juego, al lanzarlo
+        bcs     @fin
+        ldy     #0
+        beq     @prg
+:       lda     mj_ven
+        bpl     @prg
         iny
-@busca: lda     c5_mano,y               ; el hueco candidato
+@prg:   lda     mj_ven
+        jsr     c5_meter
+        bcs     @fin
+        lda     #REG_C_REF              ; bits de uso a cero
+        sta     REG_SEL
+        sta     REG_DAT
+        ldx     #REG_TROZO              ; nada pendiente
+        stx     REG_SEL
+        sta     REG_DAT
+        clc
+@fin:   rts
+
+; A = página, Y = 0 PRG / 1 CHR: si no está ya, un hueco con el reloj (ni con el bit de uso ni, en el 160-in-1, con una
+; página de la ventana del juego), fuera de la tabla lo que había, la copia y la tabla. Acarreo = 1 si falla.
+c5_meter:
+        sta     c5_pide
+        sty     c5_y
+        ldx     #31                     ; la PRG: ¿ya está? (el 160-in-1, al cargar su ventana)
+        tya
+        bne     @no
+@ya:    lda     c5_pag,x
+        cmp     c5_pide
+        bne     :+
+        clc
+        rts
+:       dex
+        bpl     @ya
+@no:    lda     #96                     ; como mucho dos vueltas del reloj
+        sta     c5_vueltas
+@busca: ldy     c5_y
+        lda     c5_mano,y               ; el hueco candidato
         sta     c5_hueco
         clc                             ; la manecilla avanza
         adc     #1
@@ -1300,8 +1341,16 @@ c5_falta:
         tax
         lda     c5_ref,x
         and     c5_bit
-        beq     @libre
-        dec     c5_vueltas
+        bne     @otro
+        tya                             ; la ventana del juego (160-in-1; c176_n = 0 en los demás): se queda
+        bne     @libre
+        ldx     c5_hueco
+        lda     c5_pag,x
+        sec
+        sbc     c176_lo
+        cmp     c176_n
+        bcs     @libre
+@otro:  dec     c5_vueltas
         bne     @busca
 @libre: lda     c5_hueco                ; X = sitio en c5_pag
         clc
@@ -1314,26 +1363,89 @@ c5_falta:
         jsr     c5_indice
         lda     #0
         jsr     c5_tabla
-:       lda     mj_ven
+:       lda     c5_pide
         ldx     c5_hueco
         jsr     c5_cargar
         bcs     @fin
-        lda     mj_ven                  ; la nueva, en la tabla
+        lda     c5_pide                 ; la nueva, en la tabla
         jsr     c5_indice
         lda     c5_hueco
         ora     #$80
         jsr     c5_tabla
-        lda     mj_ven
+        lda     c5_pide
         ldx     c5_i
         sta     c5_pag,x
-        lda     #REG_C_REF              ; bits de uso a cero
-        sta     REG_SEL
-        sta     REG_DAT
-        ldx     #REG_TROZO              ; nada pendiente
-        stx     REG_SEL
-        sta     REG_DAT
         clc
 @fin:   rts
+
+; El 176 con el arreglo del 160-in-1: en la primera parada desde la rutina del lanzador (su copia en $E613-$E633, cuando
+; copia los gráficos), la ventana del juego elegido según su descriptor ($0200-$0209 en la RAM guardada: +3 modo,
+; +4 página de 16 KiB). Se cargan las páginas de la ventana que falten y el reloj ya no las saca: si no, la copia de los
+; gráficos las echa y el juego para a cargarlas al entrar en cada nivel. Acarreo = 1 si falla.
+c176_ventana:
+        lda     mj_p176
+        beq     @sal
+        lda     c176_n
+        bne     @sal
+        lda     mj_ven+5                ; por donde iba el juego
+        cmp     #$E6
+        bne     @sal
+        lda     mj_ven+4
+        cmp     #$13
+        bcc     @sal
+        cmp     #$34
+        bcc     @si
+@sal:   clc
+        rts
+@si:
+        ldx     #(TR_R2_LEN - 1)        ; lectura de la RAM guardada, de la página $0200
+:       lda     m45_tr_r2,x
+        sta     T_RUT,x
+        dex
+        bpl     :-
+        lda     #$62
+        sta     T_RUT + TR_R2_HI
+        ldx     #6                      ; el descriptor, de los suyos: +6 $FF, +7 $07, modo 1-4
+        jsr     T_RUT
+        cmp     #$FF
+        bne     @nada
+        ldx     #7
+        jsr     T_RUT
+        cmp     #$07
+        bne     @nada
+        ldx     #3
+        jsr     T_RUT
+        and     #7
+        beq     @nada
+        cmp     #5
+        bcs     @nada
+        tax
+        lda     c176_tam - 1,x
+        sta     c176_n
+        ldx     #4
+        jsr     T_RUT
+        sta     c176_k
+        ldx     c176_n                  ; la primera: la página & ~(n - 1)
+        dex
+        txa
+        eor     #$FF
+        and     c176_k
+        sta     c176_lo
+        lda     #0
+        sta     c176_k
+@p:     lda     c176_lo
+        clc
+        adc     c176_k
+        ldy     #0
+        jsr     c5_meter
+        bcs     @f
+        inc     c176_k
+        lda     c176_k
+        cmp     c176_n
+        bcc     @p
+@nada:  clc
+@f:     rts
+c176_tam: .byte 16, 8, 1, 2             ; páginas de la ventana en los modos 1-4 (256, 128, 16 y 32 KiB)
 
 c5_mask: .byte 31, 63
 c5_roff: .byte 0, 4

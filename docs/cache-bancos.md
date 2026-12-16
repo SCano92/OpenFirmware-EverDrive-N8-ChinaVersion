@@ -66,6 +66,12 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
   la ROM, la parada cae en su primer opcode tras el cambio de banco. La página $FF (banco $1FF, el $E000 con A21 = 1)
   lleva la misma copia. Si los bytes son los suyos, el OS pone el submapper 3 (la cabecera dice 1).
 - El OS carga al abrir las páginas 0-30 y la $7F (los bancos del encendido) en el hueco 31.
+- **La ventana del juego elegido (1.3.0.41).** Al copiar los gráficos, el lanzador del 160-in-1 pide las páginas de
+  CHR de la ROM ($80-$87 en el Mario 3) y el reloj sacaba páginas del propio juego, que luego paraba a cargarlas al
+  entrar en cada nivel. En la primera parada desde la rutina de $E613 (`c176_ventana`), el OS lee el descriptor del
+  juego en la RAM guardada ($0200: +3 modo, +4 página de 16 KiB; +6 = $FF y +7 = $07) y saca la ventana: modo 1 = 16
+  páginas, 2 = 8, 3 = 1, 4 = 2, desde la página & ~(n - 1). Carga las que falten y el reloj (`c5_meter`) ya no saca
+  esas páginas hasta el siguiente lanzamiento. La espera queda al elegir el juego.
 
 ## Pruebas
 
