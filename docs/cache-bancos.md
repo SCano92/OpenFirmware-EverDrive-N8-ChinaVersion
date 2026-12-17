@@ -32,7 +32,31 @@ páginas de la ROM, que el OS carga desde la SD cuando el juego pide una que no 
 ## Límites
 
 - Cada carga es una pausa de ~0,5 s con la pantalla en negro; al volver, el OS repone el PPUCTRL y el PPUMASK del juego.
-- No hay PRG modo 0 (32 KiB), ExRAM modo 1 ni split de CHR por la caché.
+- No hay PRG modo 0 (32 KiB) en el 112 ni split de CHR por la caché.
+
+## ExRAM en modo 1 (atributos extendidos)
+
+Con `$5104 = 1` cada tile del fondo elige su banco de 4 KiB de CHR: los bits 5-0 de su byte de la ExRAM y los bits 1-0
+de `$5130` (hasta 1 MiB). Mega Man 7 (hack, 1 MiB + 1 MiB) dibuja así casi todo el fondo, y la mayoría de sus páginas
+están en la mitad alta de la CHR. Hasta ahora esa ruta iba directa a la SRAM (`{$5130 bit 0, ExRAM, A11-A10}`), sin
+pasar por la tabla: el fondo salía con trozos cualquiera de la caché.
+
+En el 112 y el 117 (`mapper_mmc5.v`, bloque `cache`):
+
+- Una copia de la tabla (`tabla_e`, otro M4K con las mismas escrituras) busca sin parar la página de 8 KiB del tile de
+  ahora: índice `{1, $5130[1:0], ExRAM[5:1]}` (128-255, como los registros de CHR). La ExRAM ya da el byte del tile
+  desde la lectura de su nombre, así que la búsqueda está lista mucho antes de las lecturas del patrón.
+- El patrón se lee de `{hueco, ExRAM[0], A11-A10}`: el hueco de la tabla y la mitad de la página.
+- Si la página no está (`e_falta`), se apunta como un registro más que falta: `c_miss` y `$5FF9` = la página (el
+  registro de banco que falta, si lo hay, va antes). El OS la carga en una parada como cualquier otra; la marca se borra
+  cuando el OS escribe esa página en la tabla. Hasta la parada, los tiles de esa página salen con basura.
+- Cada lectura de patrón de un tile extendido con su página cargada enciende el bit de uso de su hueco, para que el
+  reloj del OS no saque las páginas que solo usa la ExRAM.
+- Prueba: `tb_cache5_8k.v` (traducción, A12 de la PPU que no cuenta, página que falta, parada con su número, bits de uso
+  y la vuelta ya sin parada).
+- Perfil de Mega Man 7 hecho con una medición de EmuDrive de 112 s: 48 páginas de PRG y 21 de CHR; con él, ninguna
+  parada en esa parte del juego (el modelo del reloj); sin él, unas 55 la primera vez. Lo que no sale en la medición se
+  sigue cargando con paradas.
 
 ## 117.RBF: el MMC5 con la PRG en páginas de 8 KiB (1.3.0.43)
 
