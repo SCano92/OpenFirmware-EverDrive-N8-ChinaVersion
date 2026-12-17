@@ -48,6 +48,7 @@ import sys
 p = argparse.ArgumentParser()
 p.add_argument('medicion', nargs='+', help='una o más mediciones de la misma ROM y, al final, el .sc5 de salida')
 p.add_argument('--buscar', action='store_true', help='mejorar el orden de primer uso con cambios de una página')
+p.add_argument('--fijar', default='', help='páginas PRG (coma; 0x..) siempre cargadas y fijas: las que el juego lee desde código de la WRAM (una parada ahí no vuelve bien)')
 p.add_argument('--sin-grupos', action='store_true', help='sin grupos ni páginas fijas (como la 1.3.0.44)')
 a = p.parse_args()
 if len(a.medicion) < 2:
@@ -356,6 +357,10 @@ chr_ = (chr_usadas + [pg for pg in range(CHR8) if pg not in chr_usadas])[:64]
 g = {} if a.sin_grupos else None
 if ENTIDADES:
     g, uso_pag, narch, ngrupos, nfijas, quitadas = hacer_grupos_entidades()
+    for t in filter(None, a.fijar.split(',')):
+        q = int(t, 0)
+        g[q] = 0x80
+        uso_pag[q] = uso_pag.get(q, 0) + 10**6
     print(f'{narch} combates, {ngrupos} luchadores con grupo, {nfijas} páginas fijas, {quitadas} páginas fuera de los grupos para que quepan')
     pr_ord = [q for q in sorted((q for q in uso_pag if q < 128 and q != ULTIMA), key=lambda q: (-(g.get(q, 0) >> 7), -uso_pag[q]))][:63]
     ch_ord = [q & 0x7F for q in sorted((q for q in uso_pag if q >= 128), key=lambda q: (-(g.get(q, 0) >> 7), -uso_pag[q]))][:64]
@@ -377,6 +382,9 @@ elif g is None:
             if v is None or not g.get(v if pg < 128 else 0x80 | v, 0) & 0x80:
                 lista[i] = q
                 break
+
+if g:                                    # la página de los vectores (hueco 63) siempre fija: con grupos hay muchas cargas por
+    g[ULTIMA] = 0x80                     # parada y el reloj podría echarla (la CPU salta a $6700 al leer el vector de la NMI)
 
 sin = list(range(63)) + [ULTIMA]
 print(f'{cab.get("rom")}: {sum(t[0] for t in tramos)} fotogramas, {len(set().union(*[t[1] for t in tramos]))} páginas de '

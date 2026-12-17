@@ -489,6 +489,14 @@ def comprobar(c, texto):
     print(('bien ' if c else 'FALLO') + '  ' + texto, flush=True)
 
 m = N8(bytes(0x4000), SD(img.read_bytes()))
+if os.environ.get('C5_TRAZA'):                            # un anillo con los últimos PC (y la pila) para ver dónde se pierde el OS
+    import collections
+    TRAZA = collections.deque(maxlen=int(os.environ['C5_TRAZA']))
+    _paso = m.cpu.paso
+    def _paso_traza():
+        TRAZA.append((m.cpu.pc, m.cpu.s))
+        return _paso()
+    m.cpu.paso = _paso_traza
 osbin = pathlib.Path(a.os).read_bytes()
 m.prgram[0x20000 - len(osbin):0x20000] = osbin
 m.cpld[9] = 1
@@ -522,7 +530,12 @@ def lanzar():
 
 def os_hasta_volver():
     """Tras una parada: el OS carga la página y vuelve al juego (a la dirección de la parada)."""
+    previo = list(TRAZA)[-14:] if os.environ.get('C5_TRAZA') else []
     r = m.correr(50_000_000, lambda m: m.juego() and m.cpu.pc == m.pc_ret and not m.vs, nmi_cada=9000)
+    if r != 'parada' and previo:
+        print('       antes de la parada:', ' '.join(f'{x:04X}/{y:02X}' for x, y in previo))
+    if r != 'parada':
+        print('       os_hasta_volver:', r, 'PC', hex(m.cpu.pc), 'pc_ret', hex(m.pc_ret), 'vs', m.vs, 'juego', m.juego(), 'ilegal', m.cpu.ilegal, 'S', hex(m.cpu.s), 'mapper', m.mapper, 'hi', m.hi, 'bios_off', m.bios_off(), 'rbf117', m.rbf117())
     return r == 'parada'
 
 
@@ -567,6 +580,10 @@ def grupos_bien(pg):
     GR['fijas'] |= {q for q, v in GRUPO.items() if v & 0x80 and q in esta}
 
 
+HIST = []
+DIFS = []
+
+
 def jugar(cuadros, guion):
     """El juego en los dos modelos. Devuelve (lo distinto o None, paradas)."""
     d = Directo()
@@ -601,10 +618,24 @@ def jugar(cuadros, guion):
                 m.cpu.paso()
             if mal or not d.cpu.paso():
                 break
+            if os.environ.get('C5_LOCK') and m.cpu.pc != d.cpu.pc:
+                print('       PC distinto: m', hex(m.cpu.pc), 'd', hex(d.cpu.pc), 'cuadro', cuadro, 'k', k, 'hist', [(hex(a), hex(b)) for a, b in HIST[-8:]],
+                      'paradas', [(hex(x), hex(y)) for x, y in m.paradas[-2:]], 'regs m', m.cpu.a, m.cpu.x, m.cpu.y, m.cpu.s, 'd', d.cpu.a, d.cpu.x, d.cpu.y, d.cpu.s)
+                mal = 1
+                break
+            HIST.append((m.cpu.pc, d.cpu.pc))
             m.irq_linea(k)
             d.irq_linea(k)
         if mal or m.cpu.ilegal or d.cpu.ilegal:
             distinto = (cuadro, f'la CPU se ha parado ({mal} vueltas mal, {m.cpu.ilegal}, {d.cpu.ilegal})')
+            dd = [i for i in range(len(m.ram5)) if m.ram5[i] != d.ram5[i]]
+            print('       PRG-RAM distinta en', len(dd), 'bytes:', [hex(i) for i in dd[:16]])
+            dr = [i for i in range(0x800) if m.ram[i] != d.ram[i]]
+            print('       RAM distinta en', len(dr), 'bytes:', [hex(i) for i in dr[:16]])
+            if os.environ.get('C5_TRAZA'):
+                print('       traza (PC, S):', ' '.join(f'{x:04X}/{y:02X}' for x, y in list(TRAZA)))
+            print('       malas', m.malas[:4], 'basura', m.basura[:4], 'irq', m.irq_pend, m.irq_en, d.irq_pend, d.irq_en)
+            print('       últimas paradas (página, PC):', [(hex(x), hex(y)) for x, y in m.paradas[-4:]], f'PC ${m.cpu.pc:04X}')
             break
         if m.ppu_ctrl & 0x80:
             m.cpu.nmi()
@@ -614,7 +645,13 @@ def jugar(cuadros, guion):
             im, idd = instantanea(m), instantanea(d)
             dif = [NOMBRES[k] for k in range(len(im)) if im[k] != idd[k]]
             if dif:
+                if os.environ.get('C5_SEGUIR'):
+                    DIFS.append((cuadro, ', '.join(dif), len([i for i in range(len(m.nt)) if m.nt[i] != d.nt[i]]), len(m.paradas) - n0))
+                    continue
                 distinto = (cuadro, ', '.join(dif))
+                dn = [i for i in range(len(m.nt)) if m.nt[i] != d.nt[i]]
+                print('       NT distinta en', len(dn), [hex(i) for i in dn[:8]], 'paradas', [(hex(x), hex(y)) for x, y in m.paradas[-3:]],
+                      'ppu_addr', hex(m.ppu_addr), hex(d.ppu_addr), 'latch', m.ppu_latch, d.ppu_latch, 'ctrl', hex(m.ppu_ctrl), hex(d.ppu_ctrl))
                 break
         if cuadro % 300 == 299:
             print(f'       cuadro {cuadro + 1}: {len(m.paradas) - n0} paradas, PC ${m.cpu.pc:04X} '
@@ -628,6 +665,8 @@ def jugar(cuadros, guion):
               f'el sonido en las paradas: {len(m.apu_os) - len(apu)} escrituras $4015 = $0F en {len(m.paradas) - n0} '
               f'paradas; '
               f'otras: {len(apu)} {[(hex(d), hex(v)) for d, v in apu[:6]]}')
+    if DIFS:
+        print('       diferencias en los puntos de control:', DIFS)
     return distinto, len(m.paradas) - n0
 
 
