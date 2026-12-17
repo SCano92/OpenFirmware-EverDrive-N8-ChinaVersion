@@ -113,6 +113,9 @@ m45_tam:    .res 1              ; 114: 1 = la ROM no se puede jugar (m45_parche)
 c5_pide:    .res 1              ; c5_meter: la página
 c5_y:       .res 1              ; y 0 PRG / 1 CHR
 c176_k:     .res 1
+c5_g:       .res 1              ; 117 (1.3.0.45): c5_grupo, el grupo de la página que faltaba
+c5_gi:      .res 1              ; y la página que se mira
+c5_rx:      .res 1              ; c5_meter: el byte de c5_ref del hueco candidato
 m45_u:      .res 1              ; 114: m45_gen
 m45_n:      .res 1
 m45_y:      .res 1
@@ -1434,20 +1437,8 @@ c5_perfil_abrir:
         bpl     :-
         lda     #$C5
         sta     PERFIL
-        jsr     leer_sector             ; el perfil: si es de esta ROM (firma y tamaños), a c5_pag
+        jsr     pf_ok                   ; el perfil: si es de esta ROM (firma y tamaños), a c5_pag
         bcs     @fin
-        ldx     #3
-:       lda     sector,x
-        cmp     pf_firma,x
-        bne     @fin
-        dex
-        bpl     :-
-        lda     sector+4
-        cmp     mj_prg16
-        bne     @fin
-        lda     sector+5
-        cmp     mj_chr8
-        bne     @fin
         jsr     c5_ultima               ; la última página siempre en el hueco 63 (los vectores no paran)
         sta     c5_i
         ldx     #127
@@ -1510,13 +1501,7 @@ c5_perfil_grabar:
         lda     PERFIL
         cmp     #$C5
         bne     @r
-        ldx     #0
-        txa
-:       sta     sector,x
-        sta     sector+256,x
-        inx
-        bne     :-
-        ldx     #3
+        ldx     #3                      ; (`sector` ya es el perfil o ceros: c5_gleer; los grupos de +144 se quedan)
 :       lda     pf_firma,x
         sta     sector,x
         lda     PERFIL+1,x
@@ -1536,6 +1521,79 @@ c5_perfil_grabar:
 @r:     rts
 
 pf_firma:   .byte "N8C5"
+
+; 117 (1.3.0.45): `sector` = el perfil de esta ROM (firma y tamaños), con sus grupos en +144; si no hay, ceros (sin
+; grupos ni páginas fijas), y c5_g = el grupo de la página que falta (mj_ven). Al empezar cada parada: el reloj de
+; c5_meter no saca las páginas fijas ni las del grupo c5_g (ni las que ya están ni las que se van cargando).
+c5_gleer:
+        lda     PERFIL
+        cmp     #$C5
+        bne     @cero
+        ldx     #3
+:       lda     PERFIL+1,x
+        sta     sd_lba,x
+        dex
+        bpl     :-
+        jsr     pf_ok
+        bcc     @g
+@cero:  ldx     #0
+        txa
+:       sta     sector,x
+        sta     sector+256,x
+        inx
+        bne     :-
+@g:     ldx     mj_ven                  ; c5_g = el grupo de la página que falta ($FF = ninguno)
+        lda     sector+144,x
+        and     #$7F
+        bne     :+
+        lda     #$FF
+:       sta     c5_g
+        rts
+
+; Lee el sector sd_lba y mira si es un perfil de esta ROM (firma y tamaños). Acarreo = 0 si lo es.
+pf_ok:  jsr     leer_sector
+        bcs     @r
+        ldx     #3
+:       lda     sector,x
+        cmp     pf_firma,x
+        bne     @no
+        dex
+        bpl     :-
+        lda     sector+4
+        cmp     mj_prg16
+        bne     @no
+        lda     sector+5
+        cmp     mj_chr8
+        bne     @no
+        clc
+        rts
+@no:    sec
+@r:     rts
+
+; 117 (1.3.0.45): las demás páginas del grupo de la que faltaba (mj_ven), en la misma parada. +144 del perfil: un byte
+; por página (0-127 PRG, 128-255 CHR, como $5FF9): bits 6-0 = grupo (0 = ninguno), bit 7 = fija (el reloj no la saca).
+; Los grupos salen de las mediciones de EmuDrive (tools/multijuego/bancos_a_sc5.py): un luchador, un escenario, el menú.
+; Acarreo = 1 si falla.
+c5_grupo:
+        lda     c5_g
+        bmi     @fin
+        lda     #0
+        sta     c5_gi
+@l:     ldx     c5_gi
+        lda     sector+144,x
+        and     #$7F
+        cmp     c5_g
+        bne     @s
+        ldy     #0
+        txa
+        bpl     :+
+        iny
+:       jsr     c5_meter
+        bcs     @r
+@s:     inc     c5_gi
+        bne     @l
+@fin:   clc
+@r:     rts
 
 ; mj_salto = A x 16 (c5_x16) o A x 32 (c5_x32) (A < 128)
 c5_x16: ldx     #4
@@ -1652,7 +1710,11 @@ c5_cargar:
 ; La página que falta ($5FF9, ya en mj_ven): un hueco con el reloj, fuera de la tabla lo que había, la copia y la tabla.
 ; Acarreo = 1 si falla.
 c5_falta:
-        ldx     #15                     ; los bits de uso
+        lda     mj_mapper               ; el MMC5 (117): `sector` = el perfil con sus grupos, y el grupo (c5_gleer)
+        cmp     #5
+        bne     :+
+        jsr     c5_gleer
+:       ldx     #15                     ; los bits de uso
 @r:     lda     C5_REF,x
         sta     c5_ref,x
         dex
@@ -1675,10 +1737,12 @@ c5_falta:
 @prg:   lda     mj_ven
         jsr     c5_meter
         bcs     @fin
-        lda     mj_mapper               ; el MMC5 (117): el perfil con la caché de ahora (si falla, da igual)
+        lda     mj_mapper               ; el MMC5 (117): el resto de su grupo y el perfil con la caché de ahora
         cmp     #5
         bne     :+
-        jsr     c5_perfil_grabar
+        jsr     c5_grupo
+        bcs     @fin
+        jsr     c5_perfil_grabar        ; (si falla, da igual)
 :
         lda     #REG_C_REF              ; bits de uso a cero
         sta     REG_SEL
@@ -1700,17 +1764,23 @@ c5_meter:
         bne     :+
         ora     #2
 :       sta     c5_k
+        tay                             ; ¿ya está? (el 160-in-1, al cargar su ventana; el 117, al cargar un grupo):
+        lda     c5_pide                 ; los huecos c5_poff .. c5_poff + c5_mask de c5_pag (la CHR 127 del 117 es $FF,
+        cmp     #$FF                    ; como un hueco vacío: no se mira)
+        beq     @no
+        lda     c5_poff,y
+        sta     c5_i
+        clc
+        adc     c5_mask,y
         tax
-        lda     c5_mask,x               ; la PRG: ¿ya está? (el 160-in-1, al cargar su ventana)
-        tax
-        lda     c5_y
-        bne     @no
 @ya:    lda     c5_pag,x
         cmp     c5_pide
         bne     :+
         clc
         rts
-:       dex
+:       cpx     c5_i
+        beq     @no
+        dex
         bpl     @ya
 @no:    lda     #128                    ; como mucho dos vueltas del reloj
         sta     c5_vueltas
@@ -1735,22 +1805,38 @@ c5_meter:
         clc
         adc     c5_roff,y
         tax
+        stx     c5_rx
         lda     c5_ref,x
         and     c5_bit
         bne     @otro
         tya                             ; la ventana del juego (160-in-1; c176_n = 0 en los demás): se queda (c5_k = 0: la PRG de 32 huecos)
-        bne     @libre
+        bne     @k
         ldx     c5_hueco
         lda     c5_pag,x
         sec
         sbc     c176_lo
         cmp     c176_n
         bcs     @libre
+        bcc     @otro
+@k:     cpy     #2                      ; el MMC5 (117): se quedan las páginas fijas del perfil (bit 7) y las del grupo
+        bcc     @libre                  ; que se está cargando (c5_g)
+        lda     c5_hueco
+        ora     c5_poff,y
+        tax
+        lda     c5_pag,x
+        tax
+        lda     sector+144,x
+        bmi     @otro
+        cmp     c5_g
+        bne     @libre
 @otro:  dec     c5_vueltas
         bne     @busca
-@libre: lda     c5_hueco                ; X = sitio en c5_pag
-        clc
-        adc     c5_poff,y
+@libre: ldx     c5_rx                   ; su bit de uso, ya en la copia: lo siguiente de esta parada no lo saca
+        lda     c5_ref,x
+        ora     c5_bit
+        sta     c5_ref,x
+        lda     c5_hueco                ; X = sitio en c5_pag (hueco < c5_poff o c5_poff = 0)
+        ora     c5_poff,y
         sta     c5_i
         tax
         lda     c5_pag,x                ; la página de antes, fuera de la tabla

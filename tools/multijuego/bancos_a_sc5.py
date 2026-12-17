@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bancos_a_sc5.py MEDICION.bancos.gz SALIDA.sc5 [--buscar] — Perfil inicial de la caché del 117.RBF (MMC5 grande) a partir
+"""bancos_a_sc5.py MEDICION.bancos.gz [MÁS.bancos.gz ...] SALIDA.sc5 [--buscar] [--sin-grupos] — Perfil inicial de la caché del 117.RBF (MMC5 grande) a partir
 de una medición de bancos de EmuDrive (Herramientas → Medir los bancos de una ROM grande). GPL-3.0-or-later.
 
 La medición: una línea JSON (rom, mapper, prg, chr, fotogramas) y luego una línea por tramo de fotogramas iguales:
@@ -16,6 +16,19 @@ Las cargas se cuentan con un modelo del reloj de c5_meter (mj_ovl.s): la manecil
 de uso; los bits de uso se borran en cada carga. Es una cuenta por fotogramas (no por instrucciones): sirve para comparar
 perfiles, no para predecir las paradas exactas en la consola.
 
+Grupos (1.3.0.45): en +144, un byte por página (0-127 PRG, 128-255 CHR, como $5FF9 del 117): bits 6-0 = grupo (0 =
+ninguno), bit 7 = fija. Cuando falta una página con grupo, el OS (c5_grupo en mj_ovl.s) carga en la misma parada las demás
+de su grupo; el reloj nunca saca una página fija. Los grupos salen de la medición así:
+  1. episodios: cortes donde las páginas de los 3 s anteriores y de los 3 siguientes se parecen poco (Jaccard < 0,45);
+  2. fases: episodios parecidos juntos (Jaccard >= 0,7; p. ej. las rondas contra el mismo rival); las fases de menos de
+     10 s (transiciones) se unen a la fase larga más cercana en el tiempo;
+  3. grupo = las páginas que salen en las mismas fases largas (en un juego de peleas: lo propio de cada rival, lo del
+     luchador del jugador y lo común de las peleas, el menú...), troceado en grupos de 32 páginas como mucho;
+  4. fijas = las páginas que se usan en al menos el 40 % de los fotogramas (hasta 24 de PRG y 24 de CHR);
+  5. si en alguna fase larga las fijas y los grupos que toca pasan de 48 huecos de un lado (PRG o CHR), ese lado va sin
+     grupos ni fijas: cargar un grupo podría echar otro que hace falta a la vez y el juego no saldría de las paradas.
+Con varias mediciones de la misma ROM (por ejemplo, una por luchador), se ponen una detrás de otra.
+
 Se copia a la SD como EDFC/CACHE/<nombre de la ROM sin la extensión>.sc5 (el mismo nombre que la ROM en la tarjeta).
 """
 import argparse
@@ -25,16 +38,27 @@ import pathlib
 import sys
 
 p = argparse.ArgumentParser()
-p.add_argument('medicion')
-p.add_argument('salida')
+p.add_argument('medicion', nargs='+', help='una o más mediciones de la misma ROM y, al final, el .sc5 de salida')
 p.add_argument('--buscar', action='store_true', help='mejorar el orden de primer uso con cambios de una página')
+p.add_argument('--sin-grupos', action='store_true', help='sin grupos ni páginas fijas (como la 1.3.0.44)')
 a = p.parse_args()
+if len(a.medicion) < 2:
+    p.error('faltan la medición y la salida')
+a.salida = a.medicion.pop()
 
-datos = pathlib.Path(a.medicion).read_bytes()
-if datos[:2] == b'\x1f\x8b':
-    datos = gzip.decompress(datos)
-lineas = datos.decode().split('\n')
-cab = json.loads(lineas[0])
+lineas = []
+cab = None
+for m in a.medicion:
+    datos = pathlib.Path(m).read_bytes()
+    if datos[:2] == b'\x1f\x8b':
+        datos = gzip.decompress(datos)
+    ls = datos.decode().split('\n')
+    c = json.loads(ls[0])
+    if cab and (c.get('prg'), c.get('chr')) != (cab.get('prg'), cab.get('chr')):
+        sys.exit(f'{m}: es de otra ROM')
+    cab = cab or c
+    lineas += ls[1:]
+lineas.insert(0, '')
 if cab.get('mapper') != 5:
     sys.exit(f'la medición es del mapper {cab.get("mapper")}: el perfil es para el MMC5 (117.RBF)')
 PRG16 = cab['prg'] // 16384
@@ -80,6 +104,140 @@ def cargas(inicial, cual, fijo=None):
     return n
 
 
+def codigos(t):
+    """Las páginas de un tramo como en $5FF9 del 117: PRG 0-127, CHR 128 + página."""
+    return set(t[1]) | {0x80 | pg for pg in t[2]}
+
+
+def hacer_grupos(W=3, JC=0.45, JF=0.7, LARGA=10, FIJA=0.4, MAXF=24, MAXG=32, CABE=48):
+    """Grupos y páginas fijas (ver arriba). Devuelve {código: byte de +144}."""
+    seg = []
+    uso = {}
+    primera = {}
+    f = 0
+    for t in tramos:
+        u = codigos(t)
+        for k in range(f, f + t[0]):
+            while len(seg) <= k // 60:
+                seg.append(set())
+            seg[k // 60] |= u
+        for pg in u:
+            uso[pg] = uso.get(pg, 0) + t[0]
+            primera.setdefault(pg, f)
+        f += t[0]
+    total = f
+
+    def jac(x, y):
+        return len(x & y) / max(1, len(x | y))
+    cortes = [0]
+    for s in range(W, len(seg) - W + 1):
+        if s - cortes[-1] >= W and jac(set().union(*seg[s - W:s]), set().union(*seg[s:s + W])) < JC:
+            cortes.append(s)
+    cortes.append(len(seg))
+    fases = []
+    for i in range(len(cortes) - 1):
+        x, y = cortes[i], cortes[i + 1]
+        pags = set().union(*seg[x:y])
+        for fa in fases:
+            if jac(fa['p'], pags) >= JF:
+                fa['p'] |= pags
+                fa['t'] += y - x
+                fa['ep'].append(x)
+                break
+        else:
+            fases.append({'p': set(pags), 't': y - x, 'ep': [x]})
+    largas = [i for i, fa in enumerate(fases) if fa['t'] >= LARGA] or list(range(len(fases)))
+    pags = {i: set(fases[i]['p']) for i in largas}
+    for i, fa in enumerate(fases):
+        if i in largas:
+            continue
+        cerca = min(largas, key=lambda j: min(abs(e - fa['ep'][0]) for e in fases[j]['ep']))
+        for pg in fa['p']:
+            if not any(pg in pags[j] for j in largas):
+                pags[cerca].add(pg)
+    firmas = {}
+    for pg in sorted(uso, key=lambda q: primera[q]):
+        if pg == 0xFF:                  # la CHR 127 es $FF en c5_pag (hueco vacío): sin grupo
+            continue
+        firmas.setdefault(tuple(j for j in largas if pg in pags[j]), []).append(pg)
+    grupos = []
+    for v in firmas.values():
+        for i in range(0, len(v), MAXG):
+            grupos.append(v[i:i + MAXG])
+    grupos.sort(key=lambda v: primera[v[0]])
+    fijas = set()
+    for lado in (0, 1):
+        cand = sorted((pg for pg in uso if (pg >= 128) == lado and uso[pg] >= FIJA * total), key=lambda q: -uso[q])
+        fijas |= set(cand[:MAXF])
+    g = {}
+    for i, v in enumerate(grupos[:127]):
+        for pg in v:
+            g[pg] = i + 1
+    for pg in fijas:
+        g[pg] = g.get(pg, 0) | 0x80
+    # Que quepa: en cada fase larga, las fijas y los grupos enteros que toca (por lado) no pueden pasar de CABE huecos; si
+    # no, una parada que carga un grupo puede echar a otro que hace falta en el mismo fotograma, y el juego se queda
+    # cargando uno y otro sin fin (visto en la simulación con la medición del Crossover: 80 páginas de PRG en uso).
+    # Ese lado va sin grupos ni fijas.
+    malos = set()
+    for j in largas:
+        toca = {g[pg] & 0x7F for pg in pags[j] if g.get(pg, 0) & 0x7F}
+        for lado in (0, 1):
+            n = sum(1 for pg, v in g.items() if (pg >= 128) == lado and (v & 0x80 or v & 0x7F in toca))
+            if n > CABE:
+                malos.add(lado)
+    for pg in list(g):
+        if (pg >= 128) in malos:
+            del g[pg]
+    return g, len(fases), len(largas), len({v & 0x7F for v in g.values()} - {0}), malos
+
+
+def paradas(inicial, g):
+    """Paradas y páginas cargadas con el modelo del reloj de c5_meter y c5_grupo: en cada parada se cargan la página que
+    falta y las de su grupo (las que no están); el reloj se salta los huecos con el bit de uso (los de lo que se usa en el
+    fotograma y lo cargado en la parada), el 63 de la PRG, los de las páginas fijas y los del grupo que se carga.
+    inicial = c5_pag (128 códigos)."""
+    huecos = [list(inicial[:64]), list(inicial[64:])]
+    mano = [0, 0]
+    uso = [set(), set()]
+    n = c = 0
+
+    def meter(pg, gr):
+        y = pg >> 7
+        hs = huecos[y]
+        if pg in hs:
+            return 0
+        for _ in range(128):
+            h = mano[y]
+            mano[y] = (h + 1) & 63
+            v = g.get(hs[h], 0)
+            if h not in uso[y] and not (y == 0 and h == 63) and not v & 0x80 and not (gr and v & 0x7F == gr):
+                break
+        hs[h] = pg
+        uso[y].add(h)
+        return 1
+    for t in tramos:
+        u = codigos(t)
+        for pg in sorted(u):
+            y = pg >> 7
+            if pg in huecos[y]:
+                uso[y].add(huecos[y].index(pg))
+                continue
+            n += 1
+            uso = [set(), set()]
+            gr = g.get(pg, 0) & 0x7F
+            c += meter(pg, gr)
+            if gr:
+                for q in sorted(g):
+                    if g[q] & 0x7F == gr:
+                        c += meter(q, gr)
+            for q in u:
+                y = q >> 7
+                if q in huecos[y]:
+                    uso[y].add(huecos[y].index(q))
+    return n, c
+
+
 orden = []
 for _, pr, _ in tramos:
     for pg in sorted(pr):
@@ -108,11 +266,38 @@ for _, _, ch in tramos:
             chr_usadas.append(pg)
 chr_ = (chr_usadas + [pg for pg in range(CHR8) if pg not in chr_usadas])[:64]
 
+g = {} if a.sin_grupos else None
+if g is None:
+    g, nfases, nlargas, ngrupos, malos = hacer_grupos()
+    for lado in sorted(malos):
+        print(f'{("PRG", "CHR")[lado]}: sin grupos ni fijas (lo de una fase con sus grupos pasa de 48 huecos)')
+    for pg in g:                         # las fijas, siempre en el perfil (en lugar de las últimas que no lo son)
+        if not g[pg] & 0x80:
+            continue
+        lista = prg if pg < 128 else chr_
+        q = pg & 0x7F
+        if q in lista:
+            continue
+        for i in range(len(lista) - (2 if pg < 128 else 1), -1, -1):
+            v = lista[i]
+            if v is None or not g.get(v if pg < 128 else 0x80 | v, 0) & 0x80:
+                lista[i] = q
+                break
+
 sin = list(range(63)) + [ULTIMA]
 print(f'{cab.get("rom")}: {sum(t[0] for t in tramos)} fotogramas, {len(set().union(*[t[1] for t in tramos]))} páginas de '
       f'PRG y {len(chr_usadas)} de CHR usadas')
 print(f'cargas de PRG (modelo del reloj): sin perfil {cargas(sin, 1, 63)}, con este perfil {cargas(prg, 1, 63)}')
 print(f'cargas de CHR (modelo del reloj): sin perfil {cargas(list(range(64)), 2)}, con este perfil {cargas(chr_, 2)}')
+frio = list(range(63)) + [ULTIMA] + [0x80 | pg for pg in range(64)]
+perf = [0xFF if pg is None else pg for pg in prg] + [0x80 | pg for pg in chr_]
+if g:
+    print(f'grupos: {nfases} fases ({nlargas} largas), {ngrupos} grupos, '
+          f'{sum(1 for v in g.values() if v & 0x80)} páginas fijas')
+    for nom, ini in (('con la caché de fábrica (sin perfil)', frio), ('con este perfil', perf)):
+        n0, c0 = paradas(ini, {})
+        n1, c1 = paradas(ini, g)
+        print(f'paradas {nom}: sin grupos {n0} ({c0} páginas), con grupos {n1} ({c1} páginas)')
 
 s = bytearray(512)
 s[0:4] = b'N8C5'
@@ -122,5 +307,7 @@ for i, pg in enumerate(prg):
     s[16 + i] = 0xFF if pg is None else pg
 for i, pg in enumerate(chr_):
     s[80 + i] = 0x80 | pg
+for pg, v in g.items():
+    s[144 + pg] = v
 pathlib.Path(a.salida).write_bytes(bytes(s))
 print(f'{a.salida}: 512 bytes')

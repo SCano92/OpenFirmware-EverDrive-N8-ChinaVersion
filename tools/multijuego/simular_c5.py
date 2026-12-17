@@ -23,6 +23,10 @@ Desde la 1.3.0.44 también: en las paradas el OS no toca el sonido del juego. La
 $4015, $4017) desde el modo OS o desde el trozo de la pila son $4015 = $0F (el DMC parado), una por parada.
 Con --perfil ARCHIVO.sc5 (bancos_a_sc5.py) la tarjeta ya lleva ese perfil en EDFC/CACHE: la primera vez la caché empieza
 con él.
+Desde la 1.3.0.45, con un perfil con grupos (+144): tras cada parada, todas las páginas del grupo de la que faltaba están
+en la caché; las páginas fijas que se cargaron no salen nunca; el perfil que reescribe el OS conserva los grupos.
+--nombre NOMBRE.nes pone la ROM con otro nombre en la tarjeta y --guion mk4 usa un mando para el Mortal Kombat 4 (Start,
+elegir luchador y golpes al azar con semilla fija).
 La ROM no va en el repositorio: se pasa como archivo.
 """
 import argparse, os, pathlib, subprocess, sys, time
@@ -38,6 +42,8 @@ p.add_argument('--os', default=str(RAIZ / 'os/build/OS.BIN'))
 p.add_argument('--cuadros', type=int, default=2400)
 p.add_argument('--cuadros2', type=int, default=900, help='cuadros de la segunda vez (con el perfil)')
 p.add_argument('--perfil', help='un perfil inicial (.sc5) en EDFC/CACHE antes de la primera vez')
+p.add_argument('--nombre', default='Super Mario Bros. - Crossover Unl.nes', help='nombre de la ROM en la tarjeta')
+p.add_argument('--guion', choices=('smbc', 'mk4'), default='smbc')
 a = p.parse_args()
 t = pathlib.Path(a.trabajo)
 t.mkdir(parents=True, exist_ok=True)
@@ -48,7 +54,8 @@ PRG = rom[16:16 + PRG16 * 16384]
 CHR = rom[16 + len(PRG):16 + len(PRG) + CHR8 * 8192]
 PRG8 = PRG16 * 2
 assert PRG16 > 32, 'la PRG tiene que pasar de 512 KiB'
-NOMBRE = 'Super Mario Bros. - Crossover Unl.nes'
+NOMBRE = a.nombre
+CORTO = NOMBRE[:11]                                      # lo que se ve en el menú del OS
 NMI = 9000
 # el mando por cuadros del juego: (cuadro, botones) — bit 7 A, 6 B, 5 Select, 4 Start, 3 Arriba, 2 Abajo, 1 Izq., 0 Der.
 GUION = [(300, 0x10), (306, 0)]
@@ -60,6 +67,25 @@ for k in range(400):                                     # a jugar: derecha y sa
     GUION += [(f, 0x01 | (0x80 if k % 2 else 0) | (0x40 if k % 3 == 0 else 0)), (f + 15, 0x01)]
 GUION2 = [(300, 0x10), (306, 0), (420, 0x01), (426, 0), (560, 0x80), (566, 0)] + \
          [(700 + 20 * k + d, b) for k in range(200) for d, b in ((0, 0x81), (15, 0x01))]
+if a.guion == 'mk4':
+    import random
+    def guion_mk4(semilla, n):
+        r = random.Random(semilla)
+        g = []
+        for k in range(12):                              # Start y A hasta llegar a la elección y al combate
+            g += [(200 + 90 * k, 0x10), (206 + 90 * k, 0), (240 + 90 * k, 0x80), (246 + 90 * k, 0)]
+        for k in range(r.randint(0, 6)):                 # otro luchador
+            g += [(1300 + 20 * k, 0x01), (1306 + 20 * k, 0)]
+        g += [(1500, 0x80), (1506, 0)]
+        for k in range(n):                               # a pelear: direcciones y golpes al azar; Start de vez en cuando
+            f = 1600 + 12 * k
+            b = r.choice((0x80, 0x40, 0xC0, 0x81, 0x41, 0x82, 0x42, 0x84, 0x44, 0x88, 0x48, 0x01, 0x02, 0x04))
+            if k % 150 == 149:
+                b = 0x90
+            g += [(f, b), (f + 6, 0)]
+        return g
+    GUION, GUION2 = guion_mk4(1, 3000), guion_mk4(2, 3000)
+PERFIL0 = None
 
 edfc = t / 'edfc'
 edfc.mkdir(exist_ok=True)
@@ -78,6 +104,7 @@ if a.perfil:
     subprocess.run(['mmd', '-i', dest, '::EDFC/CACHE'], check=True)
     subprocess.run(['mcopy', '-i', dest, a.perfil, '::EDFC/CACHE/' + NOMBRE.rsplit('.', 1)[0] + '.sc5'], check=True)
     PERFIL0 = pathlib.Path(a.perfil).read_bytes()
+GRUPO = {i: PERFIL0[144 + i] for i in range(256) if PERFIL0[144 + i]} if PERFIL0 and len(PERFIL0) >= 400 else {}
 osdir = pathlib.Path(a.os).parent
 for n, datos in (('EDFC/OS.BIN', pathlib.Path(a.os).read_bytes()), ('EDFC/MAPS/255.RBF', b'RBF255' + bytes(2048)),
                  ('EDFC/MAPROUT.BIN', (edfc / 'MAPROUT.BIN').read_bytes()), ('EDFC/LANG.BIN', (osdir / 'LANG.BIN').read_bytes()),
@@ -474,7 +501,7 @@ def toca(b, antes=20_000, despues=40_000):
 
 
 def en_rom():
-    return any(len(l) > 3 and l[2] == '▶' and 'Super Mario' in l for l in m.pantalla().split('\n'))
+    return any(len(l) > 3 and l[2] == '▶' and CORTO in l for l in m.pantalla().split('\n'))
 
 
 def lanzar():
@@ -521,6 +548,25 @@ def huecos():
     return pr, ch
 
 
+GR = {'paradas': 0, 'cargadas': 0, 'mal': [], 'fijas_fuera': [], 'fijas': set()}
+
+
+def grupos_bien(pg):
+    """Tras una parada con grupos: el grupo entero de la página pedida está; ninguna fija cargada ha salido."""
+    pr, ch = huecos()
+    esta = set(x for x in pr if x is not None) | set(0x80 | x for x in ch if x is not None)
+    GR['paradas'] += 1
+    gid = GRUPO.get(pg, 0) & 0x7F
+    if gid:
+        falta = [q for q, v in GRUPO.items() if v & 0x7F == gid and q not in esta]
+        if falta:
+            GR['mal'].append((pg, falta))
+    fuera = [q for q in GR['fijas'] if q not in esta]
+    if fuera:
+        GR['fijas_fuera'].append((pg, fuera))
+    GR['fijas'] |= {q for q, v in GRUPO.items() if v & 0x80 and q in esta}
+
+
 def jugar(cuadros, guion):
     """El juego en los dos modelos. Devuelve (lo distinto o None, paradas)."""
     d = Directo()
@@ -548,6 +594,8 @@ def jugar(cuadros, guion):
                 if not os_hasta_volver():
                     mal += 1
                     break
+                if GRUPO:
+                    grupos_bien(m.paradas[-1][0])
                 m.gvbl = vbl
                 n = len(m.paradas)
                 m.cpu.paso()
@@ -571,6 +619,10 @@ def jugar(cuadros, guion):
         if cuadro % 300 == 299:
             print(f'       cuadro {cuadro + 1}: {len(m.paradas) - n0} paradas, PC ${m.cpu.pc:04X} '
                   f'({time.time() - t0:.0f} s)', flush=True)
+    if GRUPO:
+        comprobar(not GR['mal'] and not GR['fijas_fuera'],
+                  f'los grupos: tras {GR["paradas"]} paradas, cada grupo entero y ninguna fija fuera '
+                  f'({GR["mal"][:3]} / {GR["fijas_fuera"][:3]})')
     apu = [x for x in m.apu_os if x != (0x4015, 0x0F)]
     comprobar(not apu and len(m.apu_os) == len(m.paradas) - n0,
               f'el sonido en las paradas: {len(m.apu_os) - len(apu)} escrituras $4015 = $0F en {len(m.paradas) - n0} '
@@ -579,7 +631,7 @@ def jugar(cuadros, guion):
     return distinto, len(m.paradas) - n0
 
 
-comprobar('Super Mario' in m.pantalla(), 'el menú del OS enseña la ROM')
+comprobar(CORTO in m.pantalla(), 'el menú del OS enseña la ROM')
 t0 = time.time()
 r = lanzar()
 comprobar(r == 'parada' and m.juego(), f'lanzado con el 117.RBF: mapper {m.mapper} ({r})')
@@ -607,7 +659,7 @@ pr1, ch1 = huecos()
 img.write_bytes(bytes(m.sd.img))
 r = subprocess.run(['mdir', '-b', '-i', dest, '::EDFC/CACHE'], capture_output=True, text=True)
 sc5 = [l for l in r.stdout.split('\n') if l.lower().endswith('.sc5')]
-comprobar(len(sc5) == 1 and 'Crossover' in sc5[0], f'EDFC/CACHE: {[l.split("/")[-1] for l in r.stdout.split(chr(10)) if l]}')
+comprobar(len(sc5) == 1 and NOMBRE.rsplit('.', 1)[0][-8:].lower() in sc5[0].lower(), f'EDFC/CACHE: {[l.split("/")[-1] for l in r.stdout.split(chr(10)) if l]}')
 r = subprocess.run(['mdir', '-b', '-i', dest, '::EDFC/SAVE'], capture_output=True, text=True)
 save = [l for l in r.stdout.split('\n') if l.lower().endswith(('.srm', '.sc5'))]
 comprobar(not save, f'EDFC/SAVE sin perfil ni partida (sin pila): {save}')
@@ -618,13 +670,15 @@ if sc5:
     esperado = [x if x is not None else 0xFF for x in pr1] + [0x80 | x if x is not None else 0xFF for x in ch1]
     comprobar(pf[:4] == b'N8C5' and pf[4] == PRG16 and pf[5] == CHR8 and list(pf[16:144]) == esperado,
               f'el perfil: firma, tamaños y la página de cada hueco de la caché de ahora ({len(pf)} bytes)')
+    if PERFIL0:
+        comprobar(pf[144:512] == PERFIL0[144:512], 'el perfil reescrito conserva los grupos (+144)')
 comprobar(pathlib.Path(a.rom).read_bytes() == rom, 'la ROM de la tarjeta no cambia')
 
 # ---- RESET y otra vez: la caché empieza con el perfil (con el mando suelto, como una persona)
 m.pad = 0
 m.reset_consola()
 m.correr(4_000_000, nmi_cada=9000)
-comprobar(m.mapper == 0xFF and 'Super Mario' in m.pantalla(), 'RESET: el menú del OS')
+comprobar(m.mapper == 0xFF and CORTO in m.pantalla(), 'RESET: el menú del OS')
 r = lanzar()
 comprobar(r == 'parada' and m.juego(), 'otra vez el juego')
 pr2, ch2 = huecos()

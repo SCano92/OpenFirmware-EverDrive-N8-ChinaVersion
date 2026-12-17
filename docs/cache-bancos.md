@@ -70,6 +70,25 @@ Es el mismo `mapper_mmc5.v` con `CACHE = 2` (macro `N8_RBF_117`, que además def
   lecturas de la CPU mientras el OS lee la SD; los otros cuatro canales siguen encendidos) y el trozo de la pila ya no
   toca $4017 (BIT $0000; el 228 sigue con su escritura de banco). Durante la pantalla negra de la carga puede seguir
   sonando la última nota.
+- **Grupos y páginas fijas (1.3.0.45), para los juegos de peleas.** En Mortal Kombat 4 (hack, 1 MiB + 1 MiB) una pelea
+  usa como mucho 22 páginas de PRG y 22 de CHR (un tercio de la caché): las paradas no salen por falta de sitio sino porque
+  las páginas de cada luchador, golpe o escenario se cargaban de una en una la primera vez (13 paradas en los dos primeros
+  segundos del primer combate y otras sueltas con cada golpe especial nuevo). El perfil lleva ahora en +144 un byte por
+  página (0-127 PRG, 128-255 CHR, el mismo código que $5FF9): bits 6-0 = grupo (0 = ninguno), bit 7 = fija.
+  - En cada parada `c5_gleer` lee el perfil a `sector` (si no es de esta ROM, ceros: sin grupos) y deja en `c5_g` el
+    grupo de la página que falta. `c5_grupo` carga en la misma parada las demás páginas de ese grupo que no estén.
+  - El reloj de `c5_meter` no saca una página fija ni una del grupo que se está cargando, y marca el bit de uso de lo que
+    carga (lo siguiente de la misma parada no lo echa). `c5_meter` mira también si una página de CHR ya está.
+  - `c5_perfil_grabar` ya no borra el sector: reescribe la cabecera y los huecos y conserva los grupos.
+  - Los grupos los hace `bancos_a_sc5.py` con una o más mediciones de EmuDrive (episodios por cambios del juego de
+    páginas, fases de episodios parecidos, grupo = páginas de las mismas fases largas; fijas = las que se usan en el 40 %
+    de los fotogramas). Con `--sin-grupos`, el perfil de la 1.3.0.44.
+  - Modelo con la medición de MK4 (6 min, 5 rondas contra 2 rivales), con la caché de fábrica: de 57 paradas (21 en las
+    peleas) a 11 (2 en las peleas: al empezar el primer combate y al llegar el segundo rival), que tardan más (de
+    ~0,35 s fijos más ~0,05 s por página: hasta ~1,5 s). Con el perfil de la medición, ninguna. Un luchador que no sale
+    en ninguna medición se sigue cargando página a página: hace falta una medición con cada luchador.
+  - Límite físico: la ROM entera no cabe (875 KiB de CHR y 992 KiB de PRG distintos frente a 512 + 512): la primera vez
+    que llega un rival que no está en la caché hay una parada (su grupo entero).
 - Pruebas: `hdl/sim/tb_cache5_8k.v` y `tools/multijuego/simular_c5.py` (el juego con la caché contra el MMC5 leyendo el
   archivo; la primera vez 51 paradas en 2400 cuadros, la segunda, con el perfil, ninguna; desde la 1.3.0.44 comprueba
   también que en las paradas solo se escribe $4015 = $0F en la APU, y con `--perfil` empieza con un perfil inicial).
