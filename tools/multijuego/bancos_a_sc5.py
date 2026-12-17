@@ -29,6 +29,14 @@ de su grupo; el reloj nunca saca una página fija. Los grupos salen de la medici
      grupos ni fijas: cargar un grupo podría echar otro que hace falta a la vez y el juego no saldría de las paradas.
 Con varias mediciones de la misma ROM (por ejemplo, una por luchador), se ponen una detrás de otra.
 
+Grupos por entidad (1.3.0.45, mediciones hechas solos por tools/emudrive-auto/autojuego.js): si cada medición lleva en su
+cabecera un campo "combate" con {"p1": nombre, "rival": nombre} (el nombre de cada luchador como imagen recortada: es el
+mismo a la izquierda y a la derecha), cada archivo es un combate. Las páginas que salen en al menos el 20 % de los
+combates (el motor, la pantalla de combate, el sonido) son las fijas (como mucho 40 por lado). Cada una de las demás es de
+un luchador, el que la usa en mayor proporción de los combates en que sale (sus golpes, su escenario, lo que comparte con
+su familia de colores); el grupo de un luchador son sus páginas. Si los grupos de un combate (los dos luchadores y las fijas) pasan de 48 huecos por lado, se
+quitan de los grupos las páginas menos usadas hasta que quepan (esas se cargan de una en una, como antes).
+
 Se copia a la SD como EDFC/CACHE/<nombre de la ROM sin la extensión>.sc5 (el mismo nombre que la ROM en la tarjeta).
 """
 import argparse
@@ -48,6 +56,8 @@ a.salida = a.medicion.pop()
 
 lineas = []
 cab = None
+cabs = []
+largos = []                                # líneas de cada archivo
 for m in a.medicion:
     datos = pathlib.Path(m).read_bytes()
     if datos[:2] == b'\x1f\x8b':
@@ -57,8 +67,11 @@ for m in a.medicion:
     if cab and (c.get('prg'), c.get('chr')) != (cab.get('prg'), cab.get('chr')):
         sys.exit(f'{m}: es de otra ROM')
     cab = cab or c
+    cabs.append(c)
+    largos.append(len([l for l in ls[1:] if l.strip()]))
     lineas += ls[1:]
 lineas.insert(0, '')
+ENTIDADES = all('combate' in c for c in cabs) and not a.sin_grupos
 if cab.get('mapper') != 5:
     sys.exit(f'la medición es del mapper {cab.get("mapper")}: el perfil es para el MMC5 (117.RBF)')
 PRG16 = cab['prg'] // 16384
@@ -83,6 +96,12 @@ for l in lineas[1:]:
     if l.strip():
         n, pr, c1, c2 = l.split()
         tramos.append((int(n), bits(pr), bits(c1, 3) | bits(c2, 3)))
+# el primer tramo de cada archivo (por si hay que repartir los tramos por combate)
+inicios = []
+_k = 0
+for _n in largos:
+    inicios.append(_k)
+    _k += _n
 
 
 def cargas(inicial, cual, fijo=None):
@@ -201,6 +220,9 @@ def paradas(inicial, g):
     mano = [0, 0]
     uso = [set(), set()]
     n = c = 0
+    global eventos
+    eventos = []
+    f = 0
 
     def meter(pg, gr):
         y = pg >> 7
@@ -218,12 +240,14 @@ def paradas(inicial, g):
         return 1
     for t in tramos:
         u = codigos(t)
+        f += t[0]
         for pg in sorted(u):
             y = pg >> 7
             if pg in huecos[y]:
                 uso[y].add(huecos[y].index(pg))
                 continue
             n += 1
+            eventos.append(f - t[0])
             uso = [set(), set()]
             gr = g.get(pg, 0) & 0x7F
             c += meter(pg, gr)
@@ -236,6 +260,69 @@ def paradas(inicial, g):
                 if q in huecos[y]:
                     uso[y].add(huecos[y].index(q))
     return n, c
+
+
+eventos = []
+
+
+def hacer_grupos_entidades(COMUN=0.2, MAXF=40, CABE=48):
+    """{código: byte} con un grupo por luchador (ver arriba) y las páginas fijas. Devuelve también un resumen."""
+    arch = []                                # (entidades, páginas) por archivo
+    for i, c in enumerate(cabs):
+        ts = tramos[inicios[i]:inicios[i] + largos[i]]
+        pags = set()
+        for t in ts:
+            pags |= codigos(t)
+        arch.append(({c['combate']['p1'], c['combate']['rival']}, pags))
+    N = len(arch)
+    tot = {}                                 # combates en que sale cada luchador
+    donde = {}                               # combates en que sale cada página
+    uso = {}                                 # fotogramas en que se usa cada página
+    for k, (ents, pags) in enumerate(arch):
+        for e in ents:
+            tot[e] = tot.get(e, 0) + 1
+        for pg in pags:
+            donde.setdefault(pg, []).append(k)
+    for t in tramos:
+        for pg in codigos(t):
+            uso[pg] = uso.get(pg, 0) + t[0]
+    donde.pop(0xFF, None)                    # (la CHR 127 es $FF en c5_pag: hueco vacío)
+    # fijas: las de la mayoría de los combates (el motor, la pantalla, el sonido); como mucho MAXF por lado
+    fijas = set()
+    for lado in (0, 1):
+        cand = sorted((pg for pg, ks in donde.items() if (pg >= 128) == lado and len(ks) >= COMUN * N), key=lambda q: -len(donde[q]))
+        fijas |= set(cand[:MAXF])
+    # dueño de cada una de las demás: el luchador en cuyos combates sale en mayor proporción
+    dueno = {}
+    for pg, ks in donde.items():
+        if pg in fijas:
+            continue
+        cnt = {}
+        for k in ks:
+            for e in arch[k][0]:
+                cnt[e] = cnt.get(e, 0) + 1
+        dueno[pg] = max(cnt, key=lambda e: (cnt[e] / tot[e], cnt[e], e))
+    # que quepa: los dos luchadores de cada combate más las fijas, por lado
+    def tam(k, lado):
+        return len({pg for pg, d in dueno.items() if (pg >= 128) == lado and d in arch[k][0]}) + \
+            len({pg for pg in fijas if (pg >= 128) == lado})
+    quitadas = 0
+    for lado in (0, 1):
+        while True:
+            mal = [k for k in range(N) if tam(k, lado) > CABE]
+            if not mal:
+                break
+            cand = [pg for pg, d in dueno.items() if (pg >= 128) == lado and d in arch[mal[0]][0]]
+            del dueno[min(cand, key=lambda q: uso[q])]
+            quitadas += 1
+    nombres = sorted(set(dueno.values()))
+    if len(nombres) > 127:
+        sys.exit('más de 127 luchadores: no caben los grupos en un byte')
+    gid = {n: i + 1 for i, n in enumerate(nombres)}
+    g = {pg: gid[d] for pg, d in dueno.items()}
+    for pg in fijas:
+        g[pg] = 0x80
+    return g, uso, N, len(nombres), len(fijas), quitadas
 
 
 orden = []
@@ -267,7 +354,14 @@ for _, _, ch in tramos:
 chr_ = (chr_usadas + [pg for pg in range(CHR8) if pg not in chr_usadas])[:64]
 
 g = {} if a.sin_grupos else None
-if g is None:
+if ENTIDADES:
+    g, uso_pag, narch, ngrupos, nfijas, quitadas = hacer_grupos_entidades()
+    print(f'{narch} combates, {ngrupos} luchadores con grupo, {nfijas} páginas fijas, {quitadas} páginas fuera de los grupos para que quepan')
+    pr_ord = [q for q in sorted((q for q in uso_pag if q < 128 and q != ULTIMA), key=lambda q: (-(g.get(q, 0) >> 7), -uso_pag[q]))][:63]
+    ch_ord = [q & 0x7F for q in sorted((q for q in uso_pag if q >= 128), key=lambda q: (-(g.get(q, 0) >> 7), -uso_pag[q]))][:64]
+    prg = pr_ord + [None] * (63 - len(pr_ord)) + [ULTIMA]
+    chr_ = (ch_ord + [q for q in range(CHR8) if q not in ch_ord])[:64]
+elif g is None:
     g, nfases, nlargas, ngrupos, malos = hacer_grupos()
     for lado in sorted(malos):
         print(f'{("PRG", "CHR")[lado]}: sin grupos ni fijas (lo de una fase con sus grupos pasa de 48 huecos)')
@@ -291,7 +385,22 @@ print(f'cargas de PRG (modelo del reloj): sin perfil {cargas(sin, 1, 63)}, con e
 print(f'cargas de CHR (modelo del reloj): sin perfil {cargas(list(range(64)), 2)}, con este perfil {cargas(chr_, 2)}')
 frio = list(range(63)) + [ULTIMA] + [0x80 | pg for pg in range(64)]
 perf = [0xFF if pg is None else pg for pg in prg] + [0x80 | pg for pg in chr_]
-if g:
+if ENTIDADES:
+    for nom, ini in (('con la caché de fábrica', frio), ('con este perfil', perf)):
+        n0, c0 = paradas(ini, {})
+        ev0 = eventos[:]
+        n1, c1 = paradas(ini, g)
+        print(f'paradas {nom}, todos los combates seguidos: sin grupos {n0} ({c0} páginas), con grupos {n1} ({c1} páginas)')
+        # dentro del combate: a partir del primer cuadro de la primera ronda de cada archivo
+        ini_f = []
+        f = 0
+        for i, c in enumerate(cabs):
+            ini_f.append((f + c['combate'].get('combate_ini', 0), f + c['fotogramas']))
+            f += c['fotogramas']
+        for etq, ev in (('sin grupos', ev0), ('con grupos', eventos)):
+            dentro = sum(1 for e in ev if any(a0 <= e < a1 for a0, a1 in ini_f))
+            print(f'   {etq}: {dentro} paradas dentro de los combates (de {len(ev)}), {len(ev) / max(1, len(cabs)):.1f} por combate')
+elif g:
     print(f'grupos: {nfases} fases ({nlargas} largas), {ngrupos} grupos, '
           f'{sum(1 for v in g.values() if v & 0x80)} páginas fijas')
     for nom, ini in (('con la caché de fábrica (sin perfil)', frio), ('con este perfil', perf)):
