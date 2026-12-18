@@ -27,8 +27,12 @@
 // que un cambio de modo o de tabla llega solo. Un registro en uso con su página fuera de la SRAM da c_miss y c_req (la
 // página que falta): n8_os_iface.v para al juego en la siguiente lectura de la ROM y vuelve al OS. Los bits de uso
 // (c_ref: un bit por hueco, que se encienden al ver un registro en uso apuntando a él y se borran con c_clrtog) le
-// dicen al OS qué huecos no conviene vaciar. En el modo OS (congelar) los registros no cambian. Sin modo PRG 0 (32 KiB),
-// ni ExRAM en modo 1 ni split con la CHR por la caché (el juego para el que se hizo no los usa).
+// dicen al OS qué huecos no conviene vaciar. En el modo OS (congelar) los registros no cambian. Sin modo PRG 0 (32 KiB)
+// ni split con la CHR por la caché (el juego para el que se hizo no los usa).
+// ExRAM en modo 1 (atributos extendidos: cada tile del fondo elige su banco de 4 KiB con la ExRAM y $5130; Mega Man 7):
+// una copia de la tabla busca sin parar la página de 8 KiB del tile de ahora ({$5130, ExRAM[5:1]}); el fondo lee de su
+// hueco. Si no está, se apunta como un registro más que falta (c_miss/c_req) y el OS la carga en una parada; los tiles
+// que leen un hueco encienden su bit de uso.
 //
 // CACHE = 2 (117.RBF): igual, pero la PRG va en páginas de 8 KiB (64 huecos en la SRAM PRG; índices 0-127 de la
 // tabla, la CHR sigue en 128-255). Los cuatro valores físicos de la PRG ya no son de los registros sino de las
@@ -330,7 +334,7 @@ module mapper_mmc5 #(parameter CACHE = 0) (
     end
     wire bg_fetch = in_frame && (fetch_index<32 || fetch_index>=40);
     wire extended = exram_mode==1 && bg_fetch;
-    wire [8:0] extended_page={chr_hi[0],ex_ppu_q[5:0],ppu_a[11:10]};
+    wire [8:0] extended_page;          // sin caché: {chr_hi[0], ExRAM, A11-A10}; con ella, el hueco de la página
     // Split CHR bank is representable; fine-Y substitution is constrained by
     // the board wiring (SRAM A0..A9 are direct NES signals). See documentation.
     assign chr_a = split_active ? {split_bank[6:0],ppu_a[11:10]} :
@@ -463,11 +467,26 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             endcase
         end
         wire vale = t_q[7] || ram_d;
+        // atributos extendidos: la página de 8 KiB del tile de ahora (índice 128-255) en una copia de la tabla
+        reg [7:0] tabla_e [0:255];
+        initial for (k = 0; k < 256; k = k + 1) tabla_e[k] = 8'd0;
+        wire [7:0] e_idx = {1'b1, chr_hi, ex_ppu_q[5:1]};
+        reg  [7:0] e_q = 0;
+        reg  [7:0] e_idx_d = 0;
+        reg  [7:0] e_pag = 0;          // la última página de un tile que no estaba
+        reg        e_falta = 0;
+        wire       e_lee = read_event && extended && !ppu_a[13] && (e_idx_d == e_idx);
+        assign extended_page = {e_q[5:0], ex_ppu_q[0], ppu_a[11:10]};
         always @(posedge clk) begin
             wt_s <= {wt_s[1:0], c_wtog};
             wl_s <= {wl_s[1:0], c_clrtog};
             wc_s <= {wc_s[1:0], w_tog};
-            if (wt_s[2] != wt_s[1]) tabla[c_wa] <= c_wd;
+            if (wt_s[2] != wt_s[1]) begin tabla[c_wa] <= c_wd; tabla_e[c_wa] <= c_wd; end
+            e_q     <= tabla_e[e_idx];
+            e_idx_d <= e_idx;
+            if (rst) e_falta <= 1'b0;
+            else if (wt_s[2] != wt_s[1] && c_wa == e_pag && c_wd[7]) e_falta <= 1'b0;     // el OS la cargó
+            else if (e_lee && !e_q[7] && !quieto) begin e_pag <= e_idx; e_falta <= 1'b1; end
             t_q   <= tabla[ra_n];
             ra_d  <= ra_n;
             lo_d  <= lo_n;
@@ -490,16 +509,20 @@ module mapper_mmc5 #(parameter CACHE = 0) (
                 endcase
             end
             if (wl_s[2] != wl_s[1]) begin ref_p <= 64'd0; ref_c <= 64'd0; end
-            else if (t_q[7] && !ram_d && usado[idx_d]) begin
-                if (idx_d < 4) ref_p[(CACHE == 2) ? t_q[5:0] : {1'b0, t_q[4:0]}] <= 1'b1; else ref_c[t_q[5:0]] <= 1'b1;
+            else begin
+                if (t_q[7] && !ram_d && usado[idx_d]) begin
+                    if (idx_d < 4) ref_p[(CACHE == 2) ? t_q[5:0] : {1'b0, t_q[4:0]}] <= 1'b1; else ref_c[t_q[5:0]] <= 1'b1;
+                end
+                if (e_lee && e_q[7]) ref_c[e_q[5:0]] <= 1'b1;                    // un tile extendido usa el hueco
             end
         end
         wire [15:0] faltan = falta & usado;
-        assign c_miss = |faltan;
+        wire        e_usado = e_falta && exram_mode == 2'd1;
+        assign c_miss = |faltan || e_usado;
         reg [7:0] req;
         integer kk;
         always @(*) begin
-            req = 8'd0;
+            req = e_usado ? e_pag : 8'd0;
             for (kk = 15; kk >= 0; kk = kk - 1) if (faltan[kk]) req = pag[kk];
         end
         assign c_req = req;
@@ -517,6 +540,7 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             assign cb[gi] = cc[gi + 8];
         end
     end else begin : sin_cache
+        assign extended_page = {chr_hi[0], ex_ppu_q[5:0], ppu_a[11:10]};
         assign c_miss = 1'b0; assign c_req = 8'd0; assign c_ref = 8'd0; assign pw_sel = 8'd0;
         assign pb1 = prg_bank[1]; assign pb2 = prg_bank[2]; assign pb3 = prg_bank[3]; assign pb4 = prg_bank[4];
         for (gi = 0; gi < 8; gi = gi + 1) begin : ca_g

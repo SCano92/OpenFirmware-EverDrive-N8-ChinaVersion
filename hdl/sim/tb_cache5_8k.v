@@ -5,7 +5,9 @@
 //     contiguos); modo 0 (32 KiB): las cuatro ventanas;
 //   - RAM en $8000-$DFFF ($5114-$5116 con el bit 7 a 0) y en $6000 sin parada;
 //   - bits de uso: 8 bytes de PRG ($5FE0-$5FE7, huecos 0-63) y 8 de CHR ($5FE8-$5FEF);
-//   - la CHR como en el 112; RESET.
+//   - la CHR como en el 112; RESET;
+//   - ExRAM en modo 1 (atributos extendidos, Mega Man 7): el tile lee del hueco de su página ({$5130, ExRAM}), una
+//     página que falta para al juego con su número en $5FF9 y los tiles encienden el bit de uso de su hueco.
 // Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_117).
 `timescale 1ns/1ps
 
@@ -30,6 +32,31 @@ module tb_cache5_8k;
             cpu_read(pc + 2);
             check(last_cpu_d === 8'hFF, "parada: $FF");
             check(dut.os_mode == 1, "parada: modo OS tras el JMP ($FFFC)");
+        end
+    endtask
+
+    // una lectura de la PPU con /RD bajando (la FPGA cuenta los flancos), tras un ciclo de la CPU en la RAM (en la
+    // consola M2 no para: sin él, la FPGA vería un RESET)
+    task ppu_leer(input [13:0] addr);
+        begin ppu_rd_n = 1; ppu_wr_n = 1; cpu_read(16'h0000); ppu_a = addr; ppu_rd_n = 0; #120; end
+    endtask
+
+    // comienzo de una línea con el fondo en marcha: tres lecturas iguales de la tabla de nombres y una más arman la
+    // línea; la siguiente lectura de un tile la empieza (in_frame). Luego un tile: nombre, atributo y patrón.
+    task linea;
+        begin
+            ppu_leer(14'h2000); ppu_leer(14'h2000); ppu_leer(14'h2000); ppu_leer(14'h2000);
+            ppu_leer(14'h0000);
+        end
+    endtask
+    task tile_ext(input [13:0] patron, input [18:0] want, input [8*64-1:0] msg);
+        begin
+            ppu_leer(14'h2005);                             // nombre del tile 5
+            ppu_leer(14'h23C1);                             // atributo (de la ExRAM)
+            ppu_leer(patron);
+            check(!chr_ce_n && chr_addr_now == want, msg);
+            if (!(!chr_ce_n && chr_addr_now == want)) $display("      CHR 0x%05h, esperado 0x%05h", chr_addr_now, want);
+            ppu_rd_n = 1; #60;
         end
     endtask
 
@@ -148,10 +175,38 @@ module tb_cache5_8k;
         parada(16'hE300, "CHR: parada");
         ventana(1, 8'hA0, "CHR: página 32 (bit 7)");
         tabla(8'd160, 8'h8C);
+        tabla(8'd202, 8'h80 | 8'd9);                        // (para la ExRAM en modo 1, más abajo) -> hueco 9
         os_reg(8'd144, 8'd0);
         arrancar;
         expect_chr(14'h0410, 19'h18010, "CHR: página 32 -> hueco 12");
         check(dut.os_mode == 0, "CHR: sin parada tras cargarla");
+
+        // ---------------------------------------------------------------- ExRAM en modo 1 (atributos extendidos)
+        // tile 5: ExRAM = $15 y $5130 = 2 -> banco de 4 KiB {2, $15} = $95 -> página de 8 KiB $4A (índice 202), mitad alta
+        cpu_write(16'h5104, 8'h02);
+        cpu_write(16'h5C05, 8'h15);
+        cpu_write(16'h5104, 8'h01);
+        cpu_write(16'h5130, 8'h02);
+        linea;
+        check(dut.os_mode == 0, "ExRAM 1: modo juego");
+        tile_ext(14'h0123, 19'h13123, "ExRAM 1: página 202 -> hueco 9, mitad alta");
+        tile_ext(14'h1567, 19'h13567, "ExRAM 1: A12 de la PPU no cuenta (4 KiB)");
+        // $5130 = 3 -> banco {3, $15} = $D5 -> página $6A (índice 234): no está
+        cpu_write(16'h5130, 8'h03);
+        linea;
+        tile_ext(14'h0010, 19'h01010, "ExRAM 1: página que falta (hueco 0: el dato no vale)");
+        parada(16'hE400, "ExRAM 1: parada por el tile");
+        ventana(1, 8'hEA, "ExRAM 1: página 234 (bit 7)");
+        expect_read(16'h5FE9, 8'hFF, 8'h12, "ExRAM 1: uso de los huecos 9 (el tile de antes) y 12");
+        tabla(8'd234, 8'h80 | 8'd10);
+        os_reg(8'd144, 8'd0);
+        arrancar;
+        check(dut.os_mode == 0, "ExRAM 1: sin parada tras cargarla");
+        linea;
+        tile_ext(14'h0010, 19'h15010, "ExRAM 1: página 234 -> hueco 10, mitad alta");
+        cpu_read(16'hE410);
+        check(last_cpu_d === 8'hzz && dut.os_mode == 0, "ExRAM 1: ya no para");
+        cpu_write(16'h5104, 8'h02);
 
         // ---------------------------------------------------------------- RESET
         back_to_menu;
