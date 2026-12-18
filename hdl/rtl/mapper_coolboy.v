@@ -4,8 +4,10 @@
 // mapper_mmc3.v (registros de $8000-$FFFF, IRQ por A12 con a12_filter); los registros exteriores y su efecto sobre los
 // bancos salen del comportamiento que Mesen2 da a este mapper (Core/NES/Mappers/Mmc3Variants/MMC3_Coolboy.h, solo leído).
 //
-// Registros exteriores X0-X3: cualquier escritura en $6000-$7FFF, X[A1-A0] = dato, mientras no estén bloqueados
-// (bloqueo = X3 con D7 = 1 y D4 = 0). Valen 0 al encender.
+// Registros exteriores X0-X3: cualquier escritura en $6000-$7FFF (submapper 1, MINDKIDS: en $5000-$5FFF; en el 111.RBF
+// sin $5FF0-$5FFF, que es del OS), X[A1-A0] = dato, mientras no estén bloqueados (bloqueo = X3 con D7 = 1 y D4 = 0).
+// Valen 0 al encender. Con el submapper 1, $6000-$7FFF solo es PRG-RAM (los multijuegos de armar de clusterrr.com
+// escriben ahí sus registros al lanzar un juego).
 //   PRG (8 KB, bancos de 8 bits en el MMC3; solo salen los 6 bajos, 512 KB):
 //     máscara = {~X1D7, ~X0D6, 1111}; base = {X0D1-D0 en A5-A4, ...} (los bits altos de la base caen fuera de 512 KB)
 //     X3 D4 = 0: banco = (base & ~máscara) | (banco MMC3 & máscara)
@@ -72,7 +74,9 @@ module mapper_coolboy #(parameter MJ = 0) (
     end
 
     wire rom_wr = !romsel_n && !cpu_rw;
-    wire w6000  = romsel_n && !cpu_rw && (cpu_a[14:13] == 2'b11);       // $6000-$7FFF
+    wire sub1   = (submapper == 4'd1);                                  // MINDKIDS: registros en $5000-$5FFF
+    wire w6000  = romsel_n && !cpu_rw && (sub1 ? (cpu_a[14:12] == 3'b101 && !(MJ != 0 && cpu_a[11:4] == 8'hFF))
+                                               : (cpu_a[14:13] == 2'b11));   // los registros exteriores
     wire [2:0] rs = {cpu_a[14:13], cpu_a[0]};
 
     wire quieto = (MJ != 0) && congelar;
