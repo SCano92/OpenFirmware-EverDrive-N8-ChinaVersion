@@ -6,7 +6,9 @@
 //   - en el modo OS los registros del mapper no cambian (escrituras en $6000 y $8000 del OS); al volver al juego
 //     con el trozo cargado se lee el banco que tenía;
 //   - el salto al juego en otro trozo es una falta normal (opcode): $6C $FC $FF y la ventana sin el bit 7;
-//   - RESET borra los registros y lo pendiente; con otro mapper en el 111 no hay petición.
+//   - RESET borra los registros y lo pendiente; con otro mapper en el 111 no hay petición;
+//   - submapper 1 (MINDKIDS, los multijuegos de armar de clusterrr.com): los registros exteriores en $5000-$5FEF, no en
+//     $6000; escribirlos lleva el juego a otro trozo (falta).
 // Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_111).
 `timescale 1ns/1ps
 
@@ -110,6 +112,21 @@ module tb_coolboy_mj;
         arrancar(6'd0);
         expect_prg(16'hFFFC, 19'h7FFFC, "RESET: los registros vuelven a cero (trozo 0)");
         check(dut.os_mode == 0 && last_cpu_d === 8'hzz, "RESET: sin falta");
+        back_to_menu;
+
+        // ---------------------------------------------------------------- submapper 1: registros en $5000
+        os_reg(8'd144, 8'd0);
+        start_game12(12'd268, 4'd1, 5'd31, 8'd0, 8'd0);
+        cpu_write(16'h8000, 8'h06);
+        cpu_write(16'h8001, 8'h03);
+        cpu_write(16'h6000, 8'h20);                         // en el submapper 1, $6000 no es X0...
+        cpu_write(16'h6001, 8'h04);
+        expect_prg(16'h8000, 19'h06000, "sub 1: $6000/$6001 no cambian de trozo");
+        check(dut.os_mode == 0 && last_cpu_d === 8'hzz, "sub 1: sin falta por $6000");
+        cpu_write(16'h5000, 8'h20);                         // ...$5000/$5001 sí: base $90 = trozo 36
+        cpu_write(16'h5001, 8'h04);
+        falta(16'h8000, "sub 1: X0/X1 en $5000/$5001 llevan al trozo 36");
+        ventana(1, 8'h24, "sub 1: trozo 36");
         back_to_menu;
 
         // ---------------------------------------------------------------- otro mapper en el 111: sin petición
