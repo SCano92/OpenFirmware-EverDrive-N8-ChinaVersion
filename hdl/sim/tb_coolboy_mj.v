@@ -29,16 +29,26 @@ module tb_coolboy_mj;
         end
     endtask
 
-    task falta(input [15:0] pc, input [8*64-1:0] msg);
+    // La vuelta del 111.RBF (1.3.0.57): $6C en la lectura del trozo que falta y en las siguientes (dirección + 1); la
+    // CPU hace JMP ($6C6C) y la FPGA da $8000 y pasa al modo OS en $6C6D. n = lecturas del ROM antes del puntero: 3 si
+    // la primera era el opcode, 4 si era el relleno de un RTS.
+    task falta_n(input [15:0] pc, input [2:0] n, input [8*64-1:0] msg);
+        integer k;
         begin
-            cpu_read(pc);
-            check(last_cpu_d === 8'h6C, msg);
-            cpu_read(pc + 1);
-            check(last_cpu_d === 8'hFC, "falta: $FC");
-            cpu_read(pc + 2);
-            check(last_cpu_d === 8'hFF, "falta: $FF");
-            check(dut.os_mode == 1, "falta: modo OS tras el JMP ($FFFC)");
+            for (k = 0; k < n; k = k + 1) begin
+                cpu_read(pc + k);
+                check(last_cpu_d === 8'h6C, msg);
+            end
+            check(dut.os_mode == 0, "falta: aún en el juego antes del puntero");
+            cpu_read(16'h6C6C);
+            check(last_cpu_d === 8'h00, "falta: $6C6C = $00");
+            cpu_read(16'h6C6D);
+            check(last_cpu_d === 8'h80, "falta: $6C6D = $80 (el arranque del OS)");
+            check(dut.os_mode == 1, "falta: modo OS tras el JMP ($6C6C)");
         end
+    endtask
+    task falta(input [15:0] pc, input [8*64-1:0] msg);
+        falta_n(pc, 3, msg);
     endtask
 
     initial begin
@@ -131,6 +141,59 @@ module tb_coolboy_mj;
         cpu_read(16'h5FE2);
         os_reg(8'd144, 8'd40);                              // vuelta al juego (el 40 ya está)
         start_game12(12'd268, 4'd0, 5'd31, 8'd0, 8'd0);
+
+        // ---------------------------------------------------------------- las secuencias del registro de la consola
+        // RTS de la RAM al ROM de otro trozo tras una petición (MJLOG.TXT, PruebaCB3): C0F3 C0F4 01FD 01FE 01FF C0A9
+        // (relleno) C0AA (opcode). Cuatro $6C: la vuelta es la del opcode.
+        cpu_write(16'h5FF2, 8'h34);                         // petición del trozo 40 (ya está), vuelta a $0634
+        cpu_write(16'h5FF3, 8'h06);
+        cpu_write(16'h5FF1, 8'h00);
+        check(dut.os_mode == 1, "RTS: la petición entra al OS");
+        os_reg(8'd144, 8'd40);
+        start_game12(12'd268, 4'd0, 5'd31, 8'd0, 8'd0);
+        cpu_write(16'h6000, 8'h00);                         // X0/X1 = 0: el $C000 va al trozo 0
+        cpu_write(16'h6001, 8'h00);
+        cpu_read(16'h0640);                                 // RTS en la RAM: opcode y relleno
+        cpu_read(16'h0641);
+        cpu_read(16'h01FD);                                 // la pila
+        cpu_read(16'h01FE);
+        cpu_read(16'h01FF);
+        falta_n(16'hC0A9, 4, "RTS: $6C en el relleno y en el opcode");
+        ventana(0, 8'h4D, "RTS: pendiente");
+        ventana(1, 8'h00, "RTS: trozo 0, sin bit 7");
+        ventana(5, 8'hAA, "RTS: sigue en $C0AA (bajo)");
+        ventana(6, 8'hC0, "RTS: sigue en $C0AA (alto, bit 15 = 1)");
+        os_reg(8'd144, 8'd0);
+        start_game12(12'd268, 4'd0, 5'd31, 8'd0, 8'd0);
+        // El lanzador de la Pocket Games: JMP $0100 y en $0100 JMP $FF40 (al trozo del juego). Tres $6C.
+        cpu_write(16'h6000, 8'h20);                         // X0/X1 al trozo 36
+        cpu_write(16'h6001, 8'h04);
+        cpu_read(16'h02E3);
+        cpu_read(16'h02E4);
+        cpu_read(16'h02E5);
+        cpu_read(16'h0100);
+        cpu_read(16'h0101);
+        cpu_read(16'h0102);
+        falta_n(16'hFF40, 3, "Pocket: $6C en el opcode de $FF40");
+        ventana(1, 8'h24, "Pocket: trozo 36");
+        ventana(5, 8'h40, "Pocket: sigue en $FF40 (bajo)");
+        ventana(6, 8'hFF, "Pocket: sigue en $FF40 (alto)");
+        os_reg(8'd144, 8'd36);
+        start_game12(12'd268, 4'd0, 5'd31, 8'd0, 8'd0);
+        // Una lectura de datos de otro trozo (LDA $C400 desde la RAM): $6C y la CPU sigue en la RAM; no hay vuelta.
+        cpu_write(16'h6000, 8'h00);
+        cpu_write(16'h6001, 8'h00);
+        cpu_read(16'h0650);
+        cpu_read(16'h0651);
+        cpu_read(16'h0652);
+        cpu_read(16'hC400);
+        check(last_cpu_d === 8'h6C, "datos: $6C en la lectura de otro trozo");
+        cpu_read(16'h0653);
+        check(dut.os_mode == 0 && dut.os.j_on == 1'b0, "datos: anulada, sigue en el juego");
+        cpu_read(16'h6C6C);
+        check(dut.os_mode == 0 && last_cpu_d !== 8'h00, "datos: $6C6C ya no es el puntero");
+        cpu_write(16'h6000, 8'h20);                         // vuelta al trozo 36 (el cargado)
+        cpu_write(16'h6001, 8'h04);
 
         // ---------------------------------------------------------------- RESET: registros a cero, nada pendiente
         cpu_write(16'h5FF1, 8'h00);                         // una petición...

@@ -75,6 +75,7 @@ module n8_os_iface (
     input  wire [5:0]  mj_hi,       // trozo de 512 KiB al que va la lectura de $8000-$FFFF (lo calcula el mapper)
     input  wire        mj_ext,      // 111.RBF: el juego puede pedir un trozo desde la RAM ($5FF1-$5FF3)
     input  wire [5:0]  mj_hi8000,   // 111.RBF: trozo de $8000 con los registros del momento (el de la petición)
+    input  wire        mj_6c,       // 111.RBF: la vuelta por JMP ($6C6C) (vale aunque la falta caiga en el relleno del RTS)
 
     // caché de bancos (112.RBF, MMC5 de hasta 1 MiB + 1 MiB; mapper_mmc5.v con CACHE = 1, docs/cache-bancos.md)
     input  wire        mj_cache,    // 1 = el RBF de la caché: la parada la da c_miss
@@ -249,14 +250,33 @@ module n8_os_iface (
     // salvo las de los vectores ($FFFA-$FFFF: la NMI o la IRQ que entra antes; la parada llega al opcode del manejador)
     wire vector  = (cpu_a[14:3] == 12'hFFF) && (cpu_a[2:1] != 2'b00);
     wire c_abort;
-    wire mj_falta = mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0 || c_abort) &&
+    // 111.RBF (mj_6c, desde la 1.3.0.57): la vuelta no es $6C/$FC/$FF en tres lecturas seguidas (si la primera es el
+    // relleno de un RTS, la CPU no ejecuta ese $6C y todo va a destiempo: registro MJLOG.TXT de la consola, PruebaCB3).
+    // La FPGA da $6C en la lectura del ROM del trozo que falta y en cada lectura siguiente de la dirección + 1 (hasta
+    // cuatro): sea la primera un opcode (JMP ($6C6C): opcode y dos operandos, tres $6C) o el relleno del RTS (cuatro),
+    // la CPU acaba leyendo el puntero en $6C6C/$6C6D, donde la FPGA da $8000 (el arranque del OS, `reset`) y pasa al
+    // modo OS en la lectura de $6C6D. La vuelta: la primera dirección, + 1 si fueron cuatro (la del relleno no cuenta).
+    // Cualquier otra lectura o escritura en medio anula la parada (era una lectura de datos: la CPU sigue con $6C).
+    reg        j_on, j_pt;
+    reg [2:0]  j_n;
+    reg [15:0] j_ult, j_a0;
+    reg [5:0]  j_ped;
+    initial begin j_on = 1'b0; j_pt = 1'b0; j_n = 3'd0; j_ult = 16'd0; j_a0 = 16'd0; j_ped = 6'd0; end
+    wire [15:0] a16 = {!romsel_n, cpu_a};
+    wire j_ini = mj_6c && mj_on && !os_mode && !romsel_n && cpu_rw && !j_on && (mj_hi != mj_trozo);
+    wire j_sig = mj_6c && j_on && !j_pt && cpu_rw && (a16 == j_ult + 16'd1) && (j_n != 3'd4);
+    wire j_plo = mj_6c && j_on && !j_pt && cpu_rw && romsel_n && (cpu_a == 15'h6C6C) && (j_n == 3'd3 || j_n == 3'd4);
+    wire j_phi = mj_6c && j_on && j_pt && cpu_rw && romsel_n && (cpu_a == 15'h6C6D);
+    wire j_doe = j_ini || j_sig || j_plo || j_phi;
+    wire [7:0] j_dout = j_plo ? 8'h00 : j_phi ? 8'h80 : 8'h6C;
+    wire mj_falta = !mj_6c && mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0 || c_abort) &&
                     (mj_cache ? (c_rm ? (c_ult_w || c_miss_a) : (c_miss && !vector)) : (mj_hi != mj_trozo));
     assign c_abort = c_esp && vs_st[1] && !vs_lee;   // (la lectura que anula puede ser ya otra parada)
     wire c_rm_ini = c_ram && mj_on && !os_mode && !c_rm && c_ult_rw && c_miss && romsel_n && cpu_rw &&
                     (cpu_a[14:13] == 2'b00);
     wire mj_pide = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF1);
     wire mj_dir  = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a[14:1] == 14'h2FF9);   // $5FF2/$5FF3
-    wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3) || mj_pide;
+    wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3) || mj_pide || j_phi;
     wire mj_ven  = mj_rbf && os_mode && romsel_n && cpu_rw && (cpu_a[14:3] == 12'hBFF);   // $5FF8-$5FFF
     wire c_ven   = mj_cache && os_mode && romsel_n && cpu_rw && (cpu_a[14:4] == 11'h5FE);  // $5FE0-$5FEF: bits de uso
     reg [7:0] mj_dato;
@@ -272,12 +292,24 @@ module n8_os_iface (
             default: mj_dato = {2'd0, mj_trozo};
         endcase
     end
-    assign vs_doe  = vs_lee || mj_falta || mj_ven || c_ven;
-    assign vs_dout = mj_ven ? mj_dato : c_ven ? c_ref :
+    assign vs_doe  = vs_lee || mj_falta || mj_ven || c_ven || j_doe;
+    assign vs_dout = mj_ven ? mj_dato : c_ven ? c_ref : j_doe ? j_dout :
                      (mj_falta || vs_st == 2'd1) ? 8'h6C : (vs_st == 2'd2) ? 8'hFC : 8'hFF;
 
     always @(negedge m2) begin
         m2_toggle <= ~m2_toggle;
+        if (map_reset || os_mode)
+            j_on <= 1'b0;
+        else if (j_ini) begin
+            j_on <= 1'b1; j_pt <= 1'b0; j_n <= 3'd1; j_ult <= a16; j_a0 <= a16; j_ped <= mj_hi;
+        end else if (j_sig) begin
+            j_n <= j_n + 3'd1; j_ult <= a16;
+        end else if (j_plo)
+            j_pt <= 1'b1;
+        else if (j_phi)
+            j_on <= 1'b0;                                   // (y vs_ret: modo OS)
+        else if (j_on)
+            j_on <= 1'b0;                                   // otra cosa: era una lectura de datos
 
         if (reg_win && wr && cpu_a[1:0] == 2'd0)
             reg_sel <= cpu_d;
@@ -338,6 +370,12 @@ module n8_os_iface (
             mj_pedido <= c_rm ? c_rpag : mj_cache ? c_req : {2'd0, mj_hi};
             mj_vuelta <= 1'b1;
             mj_pet    <= c_rm;
+        end else if (j_phi) begin                           // 111: la vuelta por $6C6C
+            mj_pc     <= (j_n == 3'd4) ? j_a0[14:0] + 15'd1 : j_a0[14:0];
+            mj_pedido <= {2'd0, j_ped};
+            mj_pend   <= 1'b1;
+            mj_vuelta <= 1'b0;
+            mj_pet    <= 1'b0;
         end else if (mj_pide) begin                         // 111: petición desde la RAM, vuelta al OS ya
             mj_pedido <= {2'd0, mj_hi8000};
             mj_pend   <= 1'b1;

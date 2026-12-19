@@ -52,7 +52,9 @@ e_4403:         .res 1
         .segment "ARRANQUE"
 
 ; $8000. El primer byte no puede ser $EA: el 255.RBF de fábrica activaría su cargador (bios-n8-clon.md §4).
+; El 111.RBF (1.3.0.57) vuelve aquí por JMP ($6C6C) con el puntero $8000 fijo en la FPGA (n8_os_iface.v).
 reset:
+        .assert reset = $8000, lderror, "reset tiene que estar en $8000 (la vuelta del 111.RBF)"
         php                             ; P del juego (multijuego: se le devuelve; antes del sei para guardar su bit I)
         sei
         sta     e_a

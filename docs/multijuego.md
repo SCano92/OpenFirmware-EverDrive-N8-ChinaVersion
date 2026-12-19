@@ -156,3 +156,13 @@ de `EDFC/MJLOG.TXT` (archivo de tamaño fijo relleno de espacios, que trae el pa
 nueva. Solo direcciones: el bus de datos de la RAM interna no llega a la FPGA (medido con las versiones del RBF que
 miraban el $60 del RTS). Sirve para ver en la consola cómo saltan a otro trozo los menús de cada multijuego (el RTS de la
 PruebaCB3 hace una lectura de relleno del ROM; el lanzador de la Pocket Games salta con `JMP $FF40` desde `$0100`).
+
+## La vuelta del 111.RBF por JMP ($6C6C) (1.3.0.57)
+
+El registro MJLOG.TXT de la consola mostró que un RTS de la RAM al ROM de otro trozo lee de relleno la vuelta - 1
+antes del opcode (`C0F3 C0F4 01FD 01FE 01FF C0A9 C0AA`): el `$6C` del antiguo `JMP ($FFFC)` caía en esa lectura y la CPU
+entraba al OS a destiempo. Ahora (`mj_6c`, solo el 111): la FPGA da `$6C` en la lectura del trozo que falta y en cada
+lectura siguiente de la dirección + 1 (hasta cuatro), la CPU acaba en `JMP ($6C6C)` sea la primera lectura un opcode
+(tres `$6C`) o un relleno (cuatro), y en `$6C6C/$6C6D` la FPGA da `$8000` (el `reset` del OS, comprobado con un `.assert`)
+y pasa al modo OS. La vuelta al juego es la primera dirección, más 1 si hubo cuatro. Una lectura de datos de otro trozo
+recibe `$6C` y la parada se anula en el ciclo siguiente.

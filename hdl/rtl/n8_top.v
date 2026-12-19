@@ -167,6 +167,11 @@ module n8_top (
     // 111.RBF: lo mismo para el COOLBOY (NES 2.0 268, hasta 32 MiB de PRG): trozos de 6 bits y la petición desde la
     // RAM del lanzador (mj_ext, mj_hi8000); los registros del mapper se mantienen en el modo OS (solo los borra RESET).
     wire        mj_on, mj_rbf, mj_ext;
+`ifdef N8_RBF_111
+    wire        mj_6c = 1'b1;                // la vuelta por JMP ($6C6C) (n8_os_iface.v)
+`else
+    wire        mj_6c = 1'b0;
+`endif
     wire [5:0]  mj_hi, mj_hi8000;
 `ifdef N8_RBF_110
     assign      mj_rbf = 1'b1;
@@ -249,7 +254,7 @@ module n8_top (
         .prg_wr(os_prg_wr), .chr_a(os_chr_a), .chr_en(os_chr_en), .chr_wr(os_chr_wr),
         .ciram_en(os_ciram_en), .ciram_a10(os_ciram_a10),
         .vs_on(vs_on), .vs_doe(vs_doe), .vs_dout(vs_dout),
-        .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi), .mj_ext(mj_ext), .mj_hi8000(mj_hi8000),
+        .mj_rbf(mj_rbf), .mj_on(mj_on), .mj_hi(mj_hi), .mj_ext(mj_ext), .mj_hi8000(mj_hi8000), .mj_6c(mj_6c),
 `ifdef N8_RBF_113
         .c_ram(1'b1), .c_ram5(1'b0), .c_miss_a(c_miss_a),
 `elsif N8_RBF_115
