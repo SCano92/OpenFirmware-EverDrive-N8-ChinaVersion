@@ -123,7 +123,8 @@ opc_ss:     .res 1              ; save states: 0 No, 1 Sí (N8OP +17)
         ovl_cabecera OVL_OPC
         jmp     opc_pantalla            ; $7010
         jmp     cb_parche               ; $7013: los lanzadores del COOLBOY (cb_ovl.s, en esta ranura)
-        .import cb_parche
+        jmp     mjl_anotar              ; $7016: EDFC/MJLOG.TXT, el registro del 111.RBF (cb_ovl.s)
+        .import cb_parche, mjl_anotar
 
 opc_pantalla:
         lda     #0                      ; save states: lo guardado (+17 y su suma +18) o No

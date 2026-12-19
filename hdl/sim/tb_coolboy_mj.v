@@ -103,6 +103,35 @@ module tb_coolboy_mj;
         expect_prg(16'h8000, 19'h06000, "trozo 40: banco $A03 -> $06000 de la SRAM");
         check(dut.os_mode == 0 && last_cpu_d === 8'hzz, "trozo 40: en el juego");
 
+        // ---------------------------------------------------------------- el registro de los últimos 64 ciclos
+        cpu_read(16'h8123);
+        cpu_write(16'h6002, 8'h00);
+        cpu_write(16'h5FF2, 8'h34);
+        cpu_write(16'h5FF3, 8'h06);
+        cpu_write(16'h5FF1, 8'h00);                         // petición: el registro se queda quieto
+        check(dut.os_mode == 1, "registro: modo OS");
+        cpu_write(16'h5FE0, 8'h00);                         // índice a 0
+        begin : lee_reg
+            integer k;
+            reg [15:0] ad [0:63];
+            reg        es [0:63];
+            for (k = 0; k < 64; k = k + 1) begin
+                cpu_read(16'h5FE0); ad[k][7:0]  = last_cpu_d;
+                cpu_read(16'h5FE1); ad[k][15:8] = last_cpu_d;
+                cpu_read(16'h5FE2); es[k]       = last_cpu_d[0];
+            end
+            check(ad[63] == 16'h5FF1 && es[63], "registro: el último ciclo, la escritura en $5FF1");
+            check(ad[62] == 16'h5FF3 && es[62] && ad[61] == 16'h5FF2 && es[61], "registro: $5FF2/$5FF3");
+            check(ad[60] == 16'h6002 && es[60], "registro: la escritura en $6002");
+            check(ad[59] == 16'h8123 && !es[59], "registro: la lectura de $8123 (A15)");
+        end
+        cpu_write(16'h5FE0, 8'h00);
+        cpu_read(16'h5FE0);
+        cpu_read(16'h5FE1);
+        cpu_read(16'h5FE2);
+        os_reg(8'd144, 8'd40);                              // vuelta al juego (el 40 ya está)
+        start_game12(12'd268, 4'd0, 5'd31, 8'd0, 8'd0);
+
         // ---------------------------------------------------------------- RESET: registros a cero, nada pendiente
         cpu_write(16'h5FF1, 8'h00);                         // una petición...
         check(dut.os_mode == 1, "petición antes del RESET");

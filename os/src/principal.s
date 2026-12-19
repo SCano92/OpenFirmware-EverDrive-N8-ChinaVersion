@@ -33,7 +33,7 @@
         .exportzp antes, nuevos, fila_sub, filas_pend, sel_ant
         .import txt_src, txt_ptr, idioma_arranque, ovl_localizar, ovl_cargar
         .exportzp ptr, dst, src, botones, nmis, mando_on, w16
-        .import banco, mj_recargar, cargar_ultimo, guardar_ultimo
+        .import banco, mj_recargar, mj_log, cargar_ultimo, guardar_ultimo
         .export ruta_n, abrir_actual
         .exportzp cur_k, cur_k_ok, sel_k, tmp
         .import tipo_arranque, arranques, resets, vueltas
@@ -169,7 +169,7 @@ principal:
         jsr     fat_montar
         bcs     @no_mj
         jsr     ovl_localizar
-        jsr     mj_recargar             ; carga el trozo y vuelve al juego; solo vuelve aquí si algo falla
+        jsr     mj_log                  ; 111.RBF: EDFC/MJLOG.TXT (si está) y mj_recargar: carga el trozo y vuelve al juego; solo vuelve aquí si algo falla
 @no_mj:
         lda     #$FF
         sta     dir_min

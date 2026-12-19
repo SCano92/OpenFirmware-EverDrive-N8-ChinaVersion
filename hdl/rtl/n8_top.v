@@ -818,6 +818,13 @@ module n8_top (
     end
 
     // Lecturas de registros (fase 3d): dato y bits que conduce cada mapper. 0 = no conduce.
+`ifdef N8_RBF_111
+    // 111.RBF: registro de los últimos 64 ciclos del juego antes de cada vuelta al OS (diagnóstico, mj_log.v)
+    wire       log_doe;
+    wire [7:0] log_dout;
+    mj_log mjlog (.clk(clk), .m2(m2), .cpu_a(cpu_a), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .os_mode(os_mode),
+                  .on(mj_on), .doe(log_doe), .dout(log_dout));
+`endif
     reg [7:0] g_dout, g_doe;
     always @(*) begin
         g_dout = 8'd0; g_doe = 8'd0;
@@ -869,6 +876,9 @@ module n8_top (
         // vuelta suave y multijuego (110.RBF): las lecturas del JMP ($FFFC) que la FPGA pone en lugar de la ROM y, en el
         // modo OS, la ventana $5FF8-$5FFF con lo que necesita el OS para cargar el trozo y seguir (n8_os_iface.v)
         if (vs_doe) begin g_dout = vs_dout; g_doe = 8'hFF; end
+`ifdef N8_RBF_111
+        if (log_doe) begin g_dout = log_dout; g_doe = 8'hFF; end
+`endif
     end
 
     wire [18:10] g_prg_a = g[25:17];

@@ -33,7 +33,7 @@
         .include "os.inc"
 
         .export ovl_localizar, ovl_cargar, id_compilacion, ovl_ok
-        .export mj_inicial, mj_recargar, mj_validar, mj_cb, guardar_ultimo, cargar_ultimo, unif_leer, tam_partida
+        .export mj_inicial, mj_recargar, mj_validar, mj_cb, mj_log, guardar_ultimo, cargar_ultimo, unif_leer, tam_partida
         .export fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar, eep_aviso, gg_aplicar, gg_pantalla, gg_aviso
         .export ovl_entrada0
         .import opc_bits
@@ -176,6 +176,11 @@ ovl_rts:
 ; recarga de un trozo al volver.
 mj_inicial:
         llamar  OVL_MJ, 0
+; principal: el registro del 111.RBF a EDFC/MJLOG.TXT (cb_ovl.s, ranura de las opciones) y luego mj_recargar.
+mj_log: lda     #OVL_OPC
+        jsr     ovl_cargar
+        bcs     mj_recargar
+        jsr     OVL_TAB + 6
 mj_recargar:
         llamar  OVL_MJ, 1
 mj_validar:                             ; desde leer_cabecera, con una ROM grande

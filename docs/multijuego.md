@@ -145,3 +145,14 @@ Pruebas: `tools/unif/simular_unif.py`.
   registros devueltos, el trozo en la SRAM (sin copiarlo otra vez si ya estaba) y que el juego corre sin más vueltas.
   Con `--general` y `--rom` el Super New Year Cart 15-in-1 (1.3.0.40): el lanzador genérico, la ayuda en $7F80 y la
   mitad de la CHR que pide cada juego.
+
+## Registro de diagnóstico del 111.RBF (1.3.0.54)
+
+`hdl/rtl/mj_log.v` (solo en el 111.RBF) guarda los últimos 64 ciclos de la CPU del juego (dirección de 16 bits y si fue
+escritura) y se queda quieto al pasar al modo OS por una falta o una petición; el OS lo lee en `$5FE0-$5FE2`. Antes de
+cada `mj_recargar`, `mjl_anotar` (`os/src/cb_ovl.s`, ranura de las opciones) escribe un sector en el primer hueco libre
+de `EDFC/MJLOG.TXT` (archivo de tamaño fijo relleno de espacios, que trae el paquete; si falta, no se hace nada):
+`#kkkk FALTA|PETICION pedido=tt cargado=tt pc=hhhh` y las 64 direcciones (`aaaaL`/`aaaaE`) de la más antigua a la más
+nueva. Solo direcciones: el bus de datos de la RAM interna no llega a la FPGA (medido con las versiones del RBF que
+miraban el $60 del RTS). Sirve para ver en la consola cómo saltan a otro trozo los menús de cada multijuego (el RTS de la
+PruebaCB3 hace una lectura de relleno del ROM; el lanzador de la Pocket Games salta con `JMP $FF40` desde `$0100`).

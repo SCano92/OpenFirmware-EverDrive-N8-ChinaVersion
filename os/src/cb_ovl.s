@@ -376,3 +376,259 @@ pk_jmp: .word   12
         .byte   2, $60, $FF                                     ; JMP $0200 -> JMP $FF60
         .word   0
         .byte   0
+
+; ================================================================== MJLOG.TXT: el registro de la FPGA (diagnóstico)
+; Desde principal, antes de mj_recargar (mj_log de overlay.s carga esta ranura). Con un 268 en el 111.RBF (1.3.0.54):
+; la FPGA guarda los últimos 64 ciclos de la CPU del juego antes de cada vuelta al OS (mj_log.v, $5FE0-$5FE2). Se
+; escriben, junto con la ventana $5FF9-$5FFF, en el primer sector libre de EDFC/MJLOG.TXT: un archivo de tamaño fijo
+; que trae el paquete (relleno de espacios; un sector libre empieza por espacio). Sin el archivo, si no es seguido en
+; la tarjeta o si está lleno, no se hace nada. Solo se escriben sectores del archivo: ni la FAT ni la carpeta.
+        .export mjl_anotar
+        .import abrir_edfc, dir_buscar, arch_abrir, arch_contiguo, arch_lba, arch_tam, leer_sector, grabar_sector
+        .import sector
+        .importzp nombre, sd_lba
+
+        .segment "ZEROPAGE"
+lg_p:   .res 2                  ; dónde se escribe en `sector`
+
+        .segment "FDSBSS"
+lg_base: .res 4                 ; primer sector del archivo
+lg_n:   .res 2                  ; sectores del archivo
+lg_k:   .res 2                  ; el sector que se mira / escribe
+lg_pos: .res 2                  ; pista: el primer sector libre (vale si lg_ck = lg_pos ^ $5A y lg_b0 = lg_base)
+lg_ck:  .res 1
+lg_b0:  .res 1
+lg_ven: .res 7                  ; $5FF9-$5FFF
+lg_i:   .res 1
+
+        .segment "OPCOVL"
+lg_rts: rts
+mjl_anotar:
+        lda     mj_mapper               ; solo el 268 (el 111.RBF lleva el registro)
+        cmp     #$0C
+        bne     lg_rts
+        lda     mj_n20
+        and     #$0F
+        cmp     #1
+        bne     lg_rts
+        ldx     #6
+:       lda     $5FF9,x
+        sta     lg_ven,x
+        dex
+        bpl     :-
+        jsr     abrir_edfc
+        bcs     lg_rts
+        lda     #<n_mjlog
+        sta     nombre
+        lda     #>n_mjlog
+        sta     nombre+1
+        jsr     dir_buscar
+        bcs     lg_rts
+        jsr     arch_abrir
+        jsr     arch_contiguo
+        bcs     lg_rts
+        ldx     #3
+:       lda     arch_lba,x
+        sta     lg_base,x
+        dex
+        bpl     :-
+        lda     arch_tam+2              ; sectores = tamaño / 512 (hasta 65535)
+        lsr
+        lda     arch_tam+1
+        ror
+        sta     lg_n
+        lda     arch_tam+3
+        lsr
+        lda     arch_tam+2
+        ror
+        sta     lg_n+1
+        lda     arch_tam+3
+        cmp     #2
+        bcc     :+
+        lda     #$FF                    ; (32 MiB o más: 65535 sectores)
+        sta     lg_n
+        sta     lg_n+1
+:       lda     lg_n
+        ora     lg_n+1
+        beq     @fin
+        ; ¿la pista vale?
+        lda     lg_pos
+        eor     lg_pos+1
+        eor     #$5A
+        cmp     lg_ck
+        bne     @cero
+        lda     lg_b0
+        cmp     lg_base
+        bne     @cero
+        lda     lg_pos
+        sta     lg_k
+        lda     lg_pos+1
+        sta     lg_k+1
+        jmp     @busca
+@cero:  lda     #0
+        sta     lg_k
+        sta     lg_k+1
+@busca: lda     lg_k+1                  ; ¿lleno?
+        cmp     lg_n+1
+        bcc     :+
+        bne     @fin
+        lda     lg_k
+        cmp     lg_n
+        bcs     @fin
+:       jsr     lg_lba
+        jsr     leer_sector
+        bcs     @fin
+        lda     sector
+        cmp     #' '
+        beq     @libre
+        inc     lg_k
+        bne     @busca
+        inc     lg_k+1
+        jmp     @busca
+@fin:   rts
+
+@libre: lda     #<sector                ; el sector entero a espacios
+        sta     lg_p
+        lda     #>sector
+        sta     lg_p+1
+        ldy     #0
+        lda     #' '
+:       sta     sector,y
+        sta     sector+256,y
+        iny
+        bne     :-
+        lda     #'#'                    ; "#kkkk PETICION|FALTA    pedido=tt cargado=tt pc=hhhh"
+        jsr     lg_c
+        lda     lg_k+1
+        jsr     lg_hex
+        lda     lg_k
+        jsr     lg_hex
+        lda     #' '
+        jsr     lg_c
+        ldx     #0
+        lda     lg_ven
+        bpl     :+
+        ldx     #(t_pet - t_falta)
+:       lda     t_falta,x
+        beq     :+
+        jsr     lg_c
+        inx
+        bne     :-
+:       ldx     #0
+:       lda     t_ped,x
+        beq     :+
+        jsr     lg_c
+        inx
+        bne     :-
+:       lda     lg_ven
+        and     #$3F
+        jsr     lg_hex
+        ldx     #0
+:       lda     t_car,x
+        beq     :+
+        jsr     lg_c
+        inx
+        bne     :-
+:       lda     lg_ven+6
+        jsr     lg_hex
+        ldx     #0
+:       lda     t_pc,x
+        beq     :+
+        jsr     lg_c
+        inx
+        bne     :-
+:       lda     lg_ven+5
+        jsr     lg_hex
+        lda     lg_ven+4
+        jsr     lg_hex
+        jsr     lg_nl
+        sta     $5FE0                   ; el registro desde la entrada más antigua
+        lda     #0
+        sta     lg_i
+@ent:   lda     $5FE1                   ; "aaaaL " o "aaaaE ", 8 por línea
+        jsr     lg_hex
+        lda     $5FE0
+        jsr     lg_hex
+        lda     $5FE2                   ; (y pasa a la siguiente)
+        lsr
+        lda     #'L'
+        bcc     :+
+        lda     #'E'
+:       jsr     lg_c
+        lda     #' '
+        jsr     lg_c
+        inc     lg_i
+        lda     lg_i
+        and     #7
+        bne     :+
+        jsr     lg_nl
+:       lda     lg_i
+        cmp     #64
+        bne     @ent
+        lda     #13                     ; el final del sector: CR LF
+        sta     sector+510
+        lda     #10
+        sta     sector+511
+        jsr     lg_lba
+        jsr     grabar_sector
+        bcs     @fin2
+        lda     lg_k                    ; la pista: el siguiente
+        clc
+        adc     #1
+        sta     lg_pos
+        lda     lg_k+1
+        adc     #0
+        sta     lg_pos+1
+        eor     lg_pos
+        eor     #$5A
+        sta     lg_ck
+        lda     lg_base
+        sta     lg_b0
+@fin2:  rts
+
+lg_lba: lda     lg_base                 ; sd_lba = lg_base + lg_k
+        clc
+        adc     lg_k
+        sta     sd_lba
+        lda     lg_base+1
+        adc     lg_k+1
+        sta     sd_lba+1
+        lda     lg_base+2
+        adc     #0
+        sta     sd_lba+2
+        lda     lg_base+3
+        adc     #0
+        sta     sd_lba+3
+        rts
+
+lg_nl:  lda     #13
+        jsr     lg_c
+        lda     #10
+lg_c:   ldy     #0                      ; un carácter en `sector` (conserva X)
+        sta     (lg_p),y
+        inc     lg_p
+        bne     :+
+        inc     lg_p+1
+:       rts
+
+lg_hex: pha
+        lsr
+        lsr
+        lsr
+        lsr
+        jsr     :+
+        pla
+        and     #$0F
+:       cmp     #10
+        bcc     :+
+        adc     #('A' - 10 - 1)         ; (acarreo = 1)
+        jmp     lg_c
+:       adc     #'0'
+        jmp     lg_c
+
+n_mjlog: .byte  "MJLOG   TXT"
+t_falta: .byte  "FALTA   ", 0
+t_pet:   .byte  "PETICION", 0
+t_ped:   .byte  " pedido=", 0
+t_car:   .byte  " cargado=", 0
+t_pc:    .byte  " pc=", 0
