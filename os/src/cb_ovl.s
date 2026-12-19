@@ -83,14 +83,18 @@ cb_cluster:
         jsr     cb_byte
         cmp     cb_x
         bne     @no
-        lda     #$80                    ; el hueco de la ayuda y sus datos ($0780-$07D3), a $FF
+        lda     #$79                    ; el hueco de la ayuda y sus datos ($0779-$07DF), a $FF
         ldx     #$C7
-        ldy     #$54
+        ldy     #$67
         jsr     cb_ff
         bne     @no
         lda     cb_x
         sta     cl_ayu + (cl_x0 - cl_ayuda)
         sta     cl_ayu + (cl_x1 - cl_ayuda)
+        sta     cl_ayu + (cl_h0 - cl_ayuda)
+        sta     cl_ayu + (cl_h1 - cl_ayuda)
+        sta     cl_ayu + (cl_h2 - cl_ayuda)
+        sta     cl_ayu + (cl_h3 - cl_ayuda)
         inc     cb_modo
         lda     #<cl_esc
         ldx     #>cl_esc
@@ -286,41 +290,61 @@ cl_chk: .word   $00E0
         .byte   2, $8D, $01                                     ; STA X1
         .word   $00A8
         .byte   3, $4C, $E0, $07                                ; JMP $07E0 (al juego)
+        .word   $0110
+        .byte   4, $A9, $00, $8D, $00                           ; $0710: X0-X3 a 0 y RTS (fin de la copia de la CHR)
+        .word   $011E
+        .byte   1, $60
         .word   $01E0
         .byte   10, $A9, $00, $85, $00, $85, $01, $A0, $02, $A2, $07   ; $07E0: borra la RAM
         .word   $01FB
         .byte   3, $6C, $FC, $FF                                ; JMP ($FFFC)
         .word   0
         .byte   0
-cl_esc: .word   $0180
+cl_esc: .word   $0179
+        .byte   4, $FF, $FF, $FF, $FF                           ; $0779-$077C: X0, X1 y los últimos pedidos
+        .word   $0180
         .byte   cl_fin - cl_ayuda
 cl_ayu:
 cl_ayuda:                                                       ; en $0780
-        .byte   $20, $1F, $07                                   ; JSR $071F: X2, X3; X0 y X1 a $07D0/$07D1
-        .byte   $AD, $D0, $07, $8D, $00
+        .byte   $20, $1F, $07                                   ; JSR $071F: X2, X3; X0 y X1 a $0779/$077A
+        .byte   $AD, $79, $07, $8D, $00
 cl_x0:  .byte   $50                                             ; X0
-        .byte   $AD, $D1, $07, $8D, $01
+        .byte   $AD, $7A, $07, $8D, $01
 cl_x1:  .byte   $50                                             ; X1
-        .byte   $AD, $D0, $07, $CD, $D2, $07, $D0, $08          ; ¿cambiaron? (los últimos pedidos: $07D2/$07D3)
-        .byte   $AD, $D1, $07, $CD, $D3, $07, $F0, $1C
-        .byte   $AD, $D0, $07, $8D, $D2, $07, $AD, $D1, $07, $8D, $D3, $07
-        .byte   $A9, $BB, $8D, $F2, $5F, $A9, $07, $8D, $F3, $5F ; la vuelta: $07BB (el RTS)
+        .byte   $AD, $79, $07, $CD, $7B, $07, $D0, $08          ; ¿cambiaron? (los últimos pedidos: $077B/$077C)
+        .byte   $AD, $7A, $07, $CD, $7C, $07, $F0, $1C
+        .byte   $AD, $79, $07, $8D, $7B, $07, $AD, $7A, $07, $8D, $7C, $07
+        .byte   $A9, $BB, $8D, $F2, $5F, $A9, $07, $8D, $F3, $5F ; $07AB: la vuelta en $07BB (el RTS)
         .byte   $8D, $F1, $5F, $6C, $FC, $FF                     ; $5FF1: el OS carga el trozo de $8000
         .byte   $60                                             ; $07BB: RTS
         .byte   $A9, $E0, $8D, $F2, $5F, $A9, $07, $8D, $F3, $5F ; $07BC: el trozo del juego, con la vuelta en $07E0
         .byte   $8D, $F1, $5F, $6C, $FC, $FF
+        ; $07CC (desde $0710, el final de la copia de la CHR): X0-X3 a 0 como el original y, en lugar de volver al
+        ; menú por una falta (en la consola la FPGA no la apunta bien tras una petición), pide el trozo del menú
+        ; desde la RAM y vuelve por el RTS de $07BB. $077B = 0: el siguiente bloque vuelve a pedir su trozo.
+        .byte   $A9, $00, $8D, $00
+cl_h0:  .byte   $50
+        .byte   $8D, $01
+cl_h1:  .byte   $50
+        .byte   $8D, $02
+cl_h2:  .byte   $50
+        .byte   $8D, $03
+cl_h3:  .byte   $50
+        .byte   $8D, $7B, $07, $4C, $AB, $07
 cl_fin:
+        .word   $0110
+        .byte   3, $4C, $CC, $07                                ; $0710: JMP $07CC
         .word   $00E0
         .byte   3, $20, $80, $07                                ; JSR $0780
         .word   $0141
-        .byte   3, $8D, $D0, $07                                ; X0 -> $07D0
+        .byte   3, $8D, $79, $07                                ; X0 -> $0779
         .word   $0164
-        .byte   3, $8D, $D1, $07                                ; X1 -> $07D1
+        .byte   3, $8D, $7A, $07                                ; X1 -> $077A
         .word   $00A8
         .byte   3, $4C, $BC, $07                                ; JMP $07BC
         .word   0
         .byte   0
-        .assert cl_fin - cl_ayuda = $4C, error, "la ayuda de clusterrr: $0780-$07CB"
+        .assert cl_fin - cl_ayuda = $60, error, "la ayuda de clusterrr: $0780-$07DF"
 
 ; Pocket Games: el bucle que copia el lanzador, y el lanzador (unif_a_nes.py)
 pk_buc: .word   0

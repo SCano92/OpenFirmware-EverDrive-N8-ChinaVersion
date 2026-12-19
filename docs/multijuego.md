@@ -58,8 +58,13 @@ Vale para los multijuegos en los que el cambio de trozo va seguido de un salto (
     del sector 65535 y daban «SD read error: 00»);
   - el de los multijuegos de armar de clusterrr.com (3-in-1 Mario, submapper 1 MINDKIDS o 0): copia `$C600-$C7FF` a
     `$0600`; antes de cada bloque de 8 KiB de la CHR (`JSR $071F`) una ayuda en `$0780` (el hueco a `$FF` de la copia)
-    pide el trozo si X0/X1 cambiaron (la rutina deja X0/X1 en `$07D0/$07D1` y la ayuda los escribe en los registros), y
+    pide el trozo si X0/X1 cambiaron (la rutina deja X0/X1 en `$0779/$077A` y la ayuda los escribe en los registros), y
     antes de saltar al juego (`JMP $07E0`: borra la RAM y `JMP ($FFFC)`, lectura de datos del vector) pide el del juego.
+    Desde la 1.3.0.53, al acabar la copia (`$0710`: X0-X3 a 0 y `RTS` al menú, en el trozo 0) también pide el trozo
+    del menú desde la RAM en lugar de volver por una falta: en la consola, con el 111.RBF, una falta que sigue a una
+    petición desde la RAM llega al OS con la dirección y el trozo de la petición anterior (pruebas PruebaCB 1-3 en el
+    hardware: la petición y la vuelta funcionan; la falta, no). Pendiente: que el 111.RBF apunte la falta de forma
+    segura (ver «Pendiente» más abajo).
   Si los bytes no coinciden (otro menú, o una ROM ya convertida) no se toca nada. `mj_recargar` ya no copia el trozo que
   está en la SRAM si se pide desde la RAM (antes, solo el 45). Probado en EmuDrive con el OS: el 3-in-1 Mario lanza sus
   tres juegos; la Pocket Games original y la convertida lanzan sus juegos de otros trozos.
