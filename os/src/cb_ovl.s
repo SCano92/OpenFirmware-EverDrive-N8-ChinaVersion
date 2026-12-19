@@ -398,8 +398,7 @@ lg_i:   .res 1
 
         .segment "OPCOVL"
 lg_rts: rts
-lg_no:  lda     #$16                    ; rojo: no está EDFC/MJLOG.TXT
-        jmp     lg_color
+lg_no   = lg_rts                ; sin EDFC/MJLOG.TXT: nada
 mjl_anotar:
         lda     mj_mapper               ; solo el 268 (el 111.RBF lleva el registro)
         cmp     #$0C
@@ -435,8 +434,7 @@ mjl_anotar:
         inc     lg_k+1
 :       jsr     arch_avanzar
         bcc     @busca
-@leer:  lda     #$27                    ; naranja: lleno o error de lectura
-        jmp     lg_color
+@leer:  rts                             ; lleno o error de lectura: nada
 @libre: lda     #<sector                ; el sector entero a espacios
         sta     lg_p
         lda     #>sector
@@ -524,38 +522,7 @@ mjl_anotar:
         sta     sd_lba,x
         dex
         bpl     :-
-        jsr     grabar_sector
-        lda     #$14                    ; magenta: error al grabar
-        bcs     :+
-        lda     #$2A                    ; verde: anotado
-:       jmp     lg_color
-
-; A = color: el fondo de ese color unos 0,7 s (diagnóstico: se ve en la pantalla negra de la carga)
-lg_color:
-        pha
-        lda     #0
-        sta     $2001
-        bit     $2002
-        lda     #$3F
-        sta     $2006
-        lda     #0
-        sta     $2006
-        pla
-        sta     $2007
-        lda     #$3F
-        sta     $2006
-        lda     #0
-        sta     $2006
-        lda     #$08
-        sta     $2001
-        ldx     #40
-:       bit     $2002
-        bpl     :-
-        dex
-        bne     :-
-        lda     #0
-        sta     $2001
-        rts
+        jmp     grabar_sector
 
 lg_nl:  lda     #13
         jsr     lg_c
