@@ -384,7 +384,7 @@ pk_jmp: .word   12
 ; que trae el paquete (relleno de espacios; un sector libre empieza por espacio). Sin el archivo, si no es seguido en
 ; la tarjeta o si está lleno, no se hace nada. Solo se escriben sectores del archivo: ni la FAT ni la carpeta.
         .export mjl_anotar
-        .import abrir_edfc, dir_buscar, arch_abrir, arch_contiguo, arch_lba, arch_tam, leer_sector, grabar_sector
+        .import abrir_edfc, dir_buscar, arch_abrir, arch_leer, arch_avanzar, arch_lba, grabar_sector
         .import sector
         .importzp nombre, sd_lba
 
@@ -392,17 +392,14 @@ pk_jmp: .word   12
 lg_p:   .res 2                  ; dónde se escribe en `sector`
 
         .segment "FDSBSS"
-lg_base: .res 4                 ; primer sector del archivo
-lg_n:   .res 2                  ; sectores del archivo
-lg_k:   .res 2                  ; el sector que se mira / escribe
-lg_pos: .res 2                  ; pista: el primer sector libre (vale si lg_ck = lg_pos ^ $5A y lg_b0 = lg_base)
-lg_ck:  .res 1
-lg_b0:  .res 1
+lg_k:   .res 2                  ; el sector libre (su número, para la cabecera)
 lg_ven: .res 7                  ; $5FF9-$5FFF
 lg_i:   .res 1
 
         .segment "OPCOVL"
 lg_rts: rts
+lg_no:  lda     #$16                    ; rojo: no está EDFC/MJLOG.TXT
+        jmp     lg_color
 mjl_anotar:
         lda     mj_mapper               ; solo el 268 (el 111.RBF lleva el registro)
         cmp     #$0C
@@ -417,76 +414,29 @@ mjl_anotar:
         dex
         bpl     :-
         jsr     abrir_edfc
-        bcs     lg_rts
+        bcs     lg_no
         lda     #<n_mjlog
         sta     nombre
         lda     #>n_mjlog
         sta     nombre+1
         jsr     dir_buscar
-        bcs     lg_rts
-        jsr     arch_abrir
-        jsr     arch_contiguo
-        bcs     lg_rts
-        ldx     #3
-:       lda     arch_lba,x
-        sta     lg_base,x
-        dex
-        bpl     :-
-        lda     arch_tam+2              ; sectores = tamaño / 512 (hasta 65535)
-        lsr
-        lda     arch_tam+1
-        ror
-        sta     lg_n
-        lda     arch_tam+3
-        lsr
-        lda     arch_tam+2
-        ror
-        sta     lg_n+1
-        lda     arch_tam+3
-        cmp     #2
-        bcc     :+
-        lda     #$FF                    ; (32 MiB o más: 65535 sectores)
-        sta     lg_n
-        sta     lg_n+1
-:       lda     lg_n
-        ora     lg_n+1
-        beq     @fin
-        ; ¿la pista vale?
-        lda     lg_pos
-        eor     lg_pos+1
-        eor     #$5A
-        cmp     lg_ck
-        bne     @cero
-        lda     lg_b0
-        cmp     lg_base
-        bne     @cero
-        lda     lg_pos
-        sta     lg_k
-        lda     lg_pos+1
-        sta     lg_k+1
-        jmp     @busca
-@cero:  lda     #0
+        bcs     lg_no
+        jsr     arch_abrir              ; el primer sector libre, siguiendo la cadena (el archivo puede estar
+        lda     #0                      ; partido en la tarjeta)
         sta     lg_k
         sta     lg_k+1
-@busca: lda     lg_k+1                  ; ¿lleno?
-        cmp     lg_n+1
-        bcc     :+
-        bne     @fin
-        lda     lg_k
-        cmp     lg_n
-        bcs     @fin
-:       jsr     lg_lba
-        jsr     leer_sector
-        bcs     @fin
+@busca: jsr     arch_leer
+        bcs     @leer
         lda     sector
         cmp     #' '
         beq     @libre
         inc     lg_k
-        bne     @busca
+        bne     :+
         inc     lg_k+1
-        jmp     @busca
-@fin:   rts
-
+:       jsr     arch_avanzar
+        bcc     @busca
+@leer:  lda     #$27                    ; naranja: lleno o error de lectura
+        jmp     lg_color
 @libre: lda     #<sector                ; el sector entero a espacios
         sta     lg_p
         lda     #>sector
@@ -569,36 +519,42 @@ mjl_anotar:
         sta     sector+510
         lda     #10
         sta     sector+511
-        jsr     lg_lba
+        ldx     #3                      ; al sector libre del archivo
+:       lda     arch_lba,x
+        sta     sd_lba,x
+        dex
+        bpl     :-
         jsr     grabar_sector
-        bcs     @fin2
-        lda     lg_k                    ; la pista: el siguiente
-        clc
-        adc     #1
-        sta     lg_pos
-        lda     lg_k+1
-        adc     #0
-        sta     lg_pos+1
-        eor     lg_pos
-        eor     #$5A
-        sta     lg_ck
-        lda     lg_base
-        sta     lg_b0
-@fin2:  rts
+        lda     #$14                    ; magenta: error al grabar
+        bcs     :+
+        lda     #$2A                    ; verde: anotado
+:       jmp     lg_color
 
-lg_lba: lda     lg_base                 ; sd_lba = lg_base + lg_k
-        clc
-        adc     lg_k
-        sta     sd_lba
-        lda     lg_base+1
-        adc     lg_k+1
-        sta     sd_lba+1
-        lda     lg_base+2
-        adc     #0
-        sta     sd_lba+2
-        lda     lg_base+3
-        adc     #0
-        sta     sd_lba+3
+; A = color: el fondo de ese color unos 0,7 s (diagnóstico: se ve en la pantalla negra de la carga)
+lg_color:
+        pha
+        lda     #0
+        sta     $2001
+        bit     $2002
+        lda     #$3F
+        sta     $2006
+        lda     #0
+        sta     $2006
+        pla
+        sta     $2007
+        lda     #$3F
+        sta     $2006
+        lda     #0
+        sta     $2006
+        lda     #$08
+        sta     $2001
+        ldx     #40
+:       bit     $2002
+        bpl     :-
+        dex
+        bne     :-
+        lda     #0
+        sta     $2001
         rts
 
 lg_nl:  lda     #13
