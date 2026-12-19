@@ -1,7 +1,7 @@
 # Makefile del OS propio (etapa 1). Salida: build/OS.BIN (56 KiB: 24 de overlays y 32 de imagen) y build/LANG.BIN (español y portugués, para EDFC/).
 # Necesita cc65 (ca65, ld65) y Python 3.
 B := build
-OBJS := $(B)/arranque.o $(B)/principal.o $(B)/sd.o $(B)/fat.o $(B)/lanzar.o $(B)/partida.o $(B)/orden.o $(B)/nsf.o $(B)/nsf_ovl.o $(B)/banco.o $(B)/fds.o $(B)/fds_ovl.o $(B)/opciones.o $(B)/eeprom.o $(B)/idioma.o $(B)/overlay.o $(B)/gg.o $(B)/ss.o $(B)/mj_ovl.o $(B)/unif.o
+OBJS := $(B)/arranque.o $(B)/principal.o $(B)/sd.o $(B)/fat.o $(B)/lanzar.o $(B)/partida.o $(B)/orden.o $(B)/nsf.o $(B)/nsf_ovl.o $(B)/banco.o $(B)/fds.o $(B)/fds_ovl.o $(B)/opciones.o $(B)/cb_ovl.o $(B)/eeprom.o $(B)/idioma.o $(B)/overlay.o $(B)/gg.o $(B)/ss.o $(B)/mj_ovl.o $(B)/unif.o
 
 all: $(B)/OS.BIN $(B)/fds_parche.bin $(B)/LANG.BIN $(B)/NSFPLAY.BIN
 

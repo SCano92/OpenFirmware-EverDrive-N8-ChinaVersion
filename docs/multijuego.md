@@ -50,6 +50,19 @@ Vale para los multijuegos en los que el cambio de trozo va seguido de un salto (
   volver al OS. `tools/multijuego/unif_a_nes.py` convierte el UNIF a NES 2.0 y parchea el lanzador: antes de leer escribe
   la vuelta en `$5FF2/$5FF3` y `$5FF1`; la FPGA pasa al modo OS en esa escritura (bit 7 de `$5FF9`, `$5FFD/$5FFE` = la
   dirección en la RAM) y el lanzador sigue por `JMP ($FFFC)`. El salto al juego es una falta normal.
+- Desde la 1.3.0.52 no hace falta convertir nada: al copiar el trozo 0, `cb_parche` (`os/src/cb_ovl.s`, en la ranura de
+  las opciones; `mj_trozo` la llama por `mj_cb` de overlay.s, que luego vuelve a cargar la del multijuego) arregla en la
+  SRAM, no en el archivo, los dos lanzadores que se conocen, reconocidos por sus bytes:
+  - el de la Pocket Games 150 in 1 (UNIF COOLBOY, `$0200`): lo mismo que `unif_a_nes.py`. El UNIF original de 32 MiB
+    se abre tal cual (`unif.s` cuenta ahora los sectores con 24 bits: sus bloques MIRR/DINF, detrás de la PRG, pasaban
+    del sector 65535 y daban «SD read error: 00»);
+  - el de los multijuegos de armar de clusterrr.com (3-in-1 Mario, submapper 1 MINDKIDS o 0): copia `$C600-$C7FF` a
+    `$0600`; antes de cada bloque de 8 KiB de la CHR (`JSR $071F`) una ayuda en `$0780` (el hueco a `$FF` de la copia)
+    pide el trozo si X0/X1 cambiaron (la rutina deja X0/X1 en `$07D0/$07D1` y la ayuda los escribe en los registros), y
+    antes de saltar al juego (`JMP $07E0`: borra la RAM y `JMP ($FFFC)`, lectura de datos del vector) pide el del juego.
+  Si los bytes no coinciden (otro menú, o una ROM ya convertida) no se toca nada. `mj_recargar` ya no copia el trozo que
+  está en la SRAM si se pide desde la RAM (antes, solo el 45). Probado en EmuDrive con el OS: el 3-in-1 Mario lanza sus
+  tres juegos; la Pocket Games original y la convertida lanzan sus juegos de otros trozos.
 - `leer_cabecera` acepta PRG de NES 2.0 de más de 8 bits (byte 9) solo para el 228 (110.RBF) y el 268 (111.RBF).
 - Límite: `tramo_sig` (fat.s) cuenta hasta 65535 clústeres por tramo; con clústeres de 512 bytes una ROM de 32 MiB
   seguida pasaría de eso (las tarjetas usan 4 KiB o más).

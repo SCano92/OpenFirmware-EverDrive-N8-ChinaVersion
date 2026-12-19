@@ -33,6 +33,8 @@ NOM_MAX = 23
         .segment "FDSBSS"
 u_pos:  .res 4                  ; el byte del archivo que se lee ahora
 u_sec:  .res 2                  ; el sector del archivo que hay en `sector`
+u_sec2: .res 1                  ; (su byte alto: los bloques tras una PRG de 32 MiB, la Pocket Games, pasan del 65535)
+u_t4:   .res 1
 u_fin:  .res 4                  ; el byte tras el bloque actual
 u_cc:   .res 4                  ; el nombre del bloque actual
 u_len:  .res 4                  ; su tamaño
@@ -482,34 +484,39 @@ u_byte:
         pha
         tya
         pha
-        lda     u_pos+3                 ; sector = u_pos >> 9 (pasar de 32 MiB: error)
-        cmp     #2
-        bcs     @mal
+        lda     u_pos+3                 ; sector = u_pos >> 9 (24 bits: u_t+2, u_t+3, u_t4)
         lsr
+        sta     u_t4
         lda     u_pos+2
         ror
-        sta     u_t+3                   ; (alto)
-        lda     u_pos+2
-        lsr
+        sta     u_t+3
         lda     u_pos+1
         ror
-        sta     u_t+2                   ; (bajo)
+        sta     u_t+2
         cmp     u_sec
         bne     @av
         lda     u_t+3
         cmp     u_sec+1
+        bne     @av
+        lda     u_t4
+        cmp     u_sec2
         beq     @leer
 @av:    lda     u_sec
         cmp     u_t+2
         bne     :+
         lda     u_sec+1
         cmp     u_t+3
+        bne     :+
+        lda     u_sec2
+        cmp     u_t4
         beq     @ya
 :       jsr     arch_avanzar
         bcs     @mal
         inc     u_sec
         bne     @av
         inc     u_sec+1
+        bne     @av
+        inc     u_sec2
         jmp     @av
 @ya:    jsr     arch_leer
         bcs     @mal

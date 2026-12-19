@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """version.py SALIDA — escribe la versión del OS (título del menú y «Acerca de») a partir de git. GPL-3.0-or-later.
 
-La versión sale de la última etiqueta v<x.y.z>[-algo] y del número de compilación = commits desde esa etiqueta:
+La versión sale de la última etiqueta v<x.y.z>[-algo] y del número de compilación = commits desde esa etiqueta (las de
+las versiones alternas, v...-altN, no cuentan: la ALT1 es la v1.3.0.45-alt1 y daba «1.3.0.3»):
   - justo en la etiqueta y sin cambios:   0.6.6        (lo que lleva una release)
   - 4 commits después:                     0.6.6.4
   - con cambios sin confirmar:             0.6.6.4*
@@ -21,7 +22,7 @@ RAIZ = pathlib.Path(__file__).resolve().parents[2]
 
 def version():
     try:
-        d = subprocess.run(['git', '-C', str(RAIZ), 'describe', '--tags', '--long', '--match', 'v[0-9]*', '--dirty=*'],
+        d = subprocess.run(['git', '-C', str(RAIZ), 'describe', '--tags', '--long', '--match', 'v[0-9]*', '--exclude', '*-alt*', '--dirty=*'],
                            capture_output=True, text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return '0.0.0'

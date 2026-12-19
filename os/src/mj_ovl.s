@@ -1,6 +1,6 @@
 ; mj_ovl.s — multijuego: ROMs de más de 512 KiB de PRG por trozos de 512 KiB: el mapper 228 (Action 52) con el 110.RBF
-; y el COOLBOY (NES 2.0 268, hasta 32 MiB; Pocket Games 150 in 1 convertido con tools/multijuego/unif_a_nes.py) con el
-; 111.RBF.
+; y el COOLBOY (NES 2.0 268, hasta 32 MiB) con el 111.RBF: la Pocket Games 150 in 1 y los multijuegos de clusterrr.com
+; tal cual (sus lanzadores se arreglan en la SRAM al copiar el trozo 0: cb_ovl.s) o convertidos con unif_a_nes.py.
 ; GPL-3.0-or-later, código propio. Ver docs/multijuego.md y hdl/rtl/n8_os_iface.v («multijuego»).
 ;
 ; Va en su propia ranura de overlay (la 5, MJOVL, desde la 1.3.0.38; antes, tras las opciones): entradas 0 (mj_inicial), 1
@@ -46,9 +46,9 @@
         .include "os.inc"
 
         .export mjo_inicial, mjo_recargar, mjo_validar
-        .export mj_ok
+        .export mj_ok, mj_mapper, mj_n20
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
-        .import l_grande, l_trainer, l_cfg
+        .import l_grande, l_trainer, l_cfg, mj_cb
         .import pt_buscar, crear, pt_carp, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
         .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
         .importzp clus, sd_lba, pp
@@ -410,10 +410,11 @@ mj_trozo:
         sta     REG_DAT
         jsr     mj_copiar
         bcs     @fin
+        lda     mj_pedido               ; el trozo 0: el menú
+        bne     :+
+        jsr     mj_cb                   ; 111 (el 268): los lanzadores de la RAM se arreglan en la SRAM (cb_ovl.s)
         lda     mj_mapper               ; 114 (el 45): el menú del Mario Party sin convertir se arregla en la SRAM
         cmp     #45
-        bne     :+
-        lda     mj_pedido
         bne     :+
         jsr     m45_parche
         bcs     @fin
@@ -1956,10 +1957,8 @@ mjo_recargar:
         bcs     @mal
 :       lda     mj_ven                  ; el trozo pedido (bit 7: pedido desde la RAM)
         and     #$3F
-        ldx     mj_mapper               ; 114.RBF (el 45): el menú parcheado pide desde la RAM el trozo de cada juego,
-        cpx     #45                     ; también el que ya está en la SRAM: entonces solo el reg 144 (borra lo
-        bne     @copia                  ; pendiente), sin copiarlo otra vez
-        cmp     mj_ven+6                ; ($5FFF: el trozo cargado)
+        cmp     mj_ven+6                ; el trozo que ya está en la SRAM ($5FFF; el 45 y el 268 lo piden desde la RAM:
+        bne     @copia                  ; los menús parcheados): solo el reg 144 (borra lo pendiente), sin copiarlo
         bne     @copia
         sta     mj_pedido
         ldx     #REG_TROZO

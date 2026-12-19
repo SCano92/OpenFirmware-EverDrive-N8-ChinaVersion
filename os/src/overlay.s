@@ -33,7 +33,7 @@
         .include "os.inc"
 
         .export ovl_localizar, ovl_cargar, id_compilacion, ovl_ok
-        .export mj_inicial, mj_recargar, mj_validar, guardar_ultimo, cargar_ultimo, unif_leer, tam_partida
+        .export mj_inicial, mj_recargar, mj_validar, mj_cb, guardar_ultimo, cargar_ultimo, unif_leer, tam_partida
         .export fds_carga, fds_pend, fds_bios, eep_cargar, eep_volcar, eep_aviso, gg_aplicar, gg_pantalla, gg_aviso
         .export ovl_entrada0
         .import opc_bits
@@ -252,3 +252,12 @@ firma_ovl:  .byte "N8OV"
 firma_fds:  .byte "N8FD"
 id_compilacion:
         .byte   0, 0, 0, 0              ; el CRC32 de todo el OS.BIN (herramientas/sellar_os.py)
+
+; Desde mj_trozo (en la ranura del multijuego), con el trozo 0 ya copiado: cb_parche (cb_ovl.s, en la ranura de las
+; opciones) y otra vez la del multijuego, para volver a donde estaba.
+mj_cb:  lda     #OVL_OPC
+        jsr     ovl_cargar
+        bcs     :+
+        jsr     OVL_TAB + 3
+:       lda     #OVL_MJ
+        jmp     ovl_cargar
