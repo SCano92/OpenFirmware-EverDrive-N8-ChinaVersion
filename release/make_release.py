@@ -3,6 +3,7 @@
 BIOS del cartucho lee de la tarjeta sale de este repositorio (nada de Krikzz).
 
   SD/EDFC/OS.BIN              el OS propio (os/build/OS.BIN)
+  SD/EDFC/OSX.BIN             sus overlays de más: multijuego y COOLBOY (os/build/OSX.BIN, 1.3.0.59)
   SD/EDFC/NSFPLAY.BIN         el reproductor NSF (os/build/NSFPLAY.BIN): el OS lo copia a la SRAM al abrir un .nsf
   SD/EDFC/LANG.BIN            los idiomas del OS (os/build/LANG.BIN): inglés, español y portugués de Brasil. Sin él el OS
                               va en inglés (el inglés está dentro de OS.BIN) y avisa si el idioma guardado es otro
@@ -50,7 +51,10 @@ def main():
     m_ver = re.match(r"v?(\d+\.\d+\.\d+)", ver)
     inc_f = ROOT / "os/build/version.inc"
     inc = re.search(r'VERSION_OS\s+"([^"]*)"', inc_f.read_text()) if inc_f.exists() else None
-    if not m_ver or not inc or inc.group(1) != m_ver.group(1):
+    # Una beta puede llevar el número de la compilación probada (N8_VERSION_OS=1.3.0.9 al compilar el OS).
+    beta = "-" in ver
+    if not m_ver or not inc or not (inc.group(1) == m_ver.group(1) or
+                                    (beta and re.fullmatch(re.escape(m_ver.group(1)) + r"\.\d+", inc.group(1)))):
         sys.exit(f"os/build/version.inc dice {inc.group(1) if inc else '?'} y la etiqueta {ver} pide "
                  f"{m_ver.group(1) if m_ver else '?'}: etiqueta este commit con {ver} y recompila (make -C os)")
     commit = git("rev-parse", "--short", "HEAD")
@@ -87,6 +91,10 @@ def main():
     if os_bin.stat().st_size != 0xE000:
         sys.exit(f"{os_bin} mide {os_bin.stat().st_size} bytes y tendría que medir 57344 (24 KiB de overlays y 32 KiB de imagen)")
     (stage / "SD/EDFC/OS.BIN").write_bytes(os_bin.read_bytes())
+    osx_bin = ROOT / "os/build/OSX.BIN"                                 # las ranuras $80 y $81 (multijuego, COOLBOY)
+    if not osx_bin.exists() or osx_bin.stat().st_mtime < os_bin.stat().st_mtime - 5 or osx_bin.stat().st_size != 0x2000:
+        sys.exit(f"{osx_bin} falta, es de otra compilación o no mide 8192 bytes: make -C os")
+    (stage / "SD/EDFC/OSX.BIN").write_bytes(osx_bin.read_bytes())
     (stage / "SD/EDFC/LANG.BIN").write_bytes(lang_bin.read_bytes())    # EDFC/LANG.BIN: español y portugués (y el inglés)
     nsf_bin = ROOT / "os/build/NSFPLAY.BIN"                             # el reproductor NSF (os/nsf)
     ultima_nsf = max(p.stat().st_mtime for p in list((ROOT / "os/nsf").iterdir()) + [ROOT / "os/herramientas/fuente.py"])

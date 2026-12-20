@@ -15,7 +15,10 @@
 ; tarjeta es el que se lee, aunque el que corre ya fuera otro) se rechaza en vez de ejecutar código que no cuadra.
 ;
 ; ovl_localizar (una vez por arranque, tras fat_montar) busca EDFC/OS.BIN, exige 57344 bytes y contiguo y guarda su
-; primer sector. No es fatal si falla: solo se marca no válido y ovl_cargar da error.
+; primer sector. No es fatal si falla: solo se marca no válido y ovl_cargar da error. Desde la 1.3.0.59 busca también
+; EDFC/OSX.BIN (8 KiB, contiguo): las ranuras $80 (multijuego) y $81 (COOLBOY y registro), que no caben en OS.BIN (crecer a
+; 64 KiB pisaría el banco 8 al encender: las opciones). Si falta, esas ranuras fallan con $F2 al cargarlas (su sector
+; queda a 0 y no tiene la cabecera); con un OSX.BIN de otra compilación, igual (el id de la cabecera no cuadra).
 ; ovl_cargar (A = id) pone el banco 8 y lee la ranura. Acarreo = 0 si queda cargada. Si no, acarreo = 1, A = L_SD y en
 ; fat_error (y pt_err) el código OVL_E_*: $F1 OS.BIN no encontrado, de otro tamaño o fragmentado; $F2 de otra
 ; compilación (o ranura sin cabecera); $F3 error de la tarjeta. El mensaje de L_SD lo enseña como «SD read error: xx».
@@ -46,7 +49,7 @@ GG_REG    = $6280               ; el registro "N8GG" de gg.s en el banco 8
 
         .segment "BSS"
 ovl_ok:     .res 1              ; 1 = OS.BIN localizado y válido
-ovl_lba:    .res 4              ; su primer sector
+ovl_lba:    .res 8              ; su primer sector y el de EDFC/OSX.BIN (seguidos: ovl_cargar los toma con X = 0 o 4)
 ovl_id:     .res 1              ; la ranura que se carga
 ovl_n:      .res 1              ; sectores que faltan
 
@@ -55,31 +58,51 @@ ovl_n:      .res 1              ; sectores que faltan
 ovl_localizar:
         lda     #0
         sta     ovl_ok
+        ldx     #<n_osxbin              ; EDFC/OSX.BIN (ranuras $80 y $81): si falta, esas ranuras dan $F2 (cabecera)
+        ldy     #$20                    ; 8 KiB
+        jsr     ovl_busca
+        bcs     :+
+        ldx     #4
+        jsr     ovl_apunta
+:       ldx     #<n_osbin
+        ldy     #$E0                    ; 56 KiB
+        jsr     ovl_busca
+        bcs     ovl_fin
+        ldx     #0
+        inc     ovl_ok
+ovl_apunta:                             ; su primer sector a ovl_lba + X
+        ldy     #0
+@c:     lda     arch_lba,y
+        sta     ovl_lba,x
+        inx
+        iny
+        cpy     #4
+        bne     @c
+ovl_fin:
+        rts
+; X = byte bajo del nombre (n_osbin o n_osxbin, misma página), Y = tamaño / 256: acarreo = 0 si está, mide eso y es contiguo.
+ovl_busca:
+        stx     ovl_id                  ; (abrir_edfc usa `nombre`)
+        sty     ovl_n
         jsr     abrir_edfc
-        bcs     @fin
-        lda     #<n_osbin
+        bcs     ovl_fin
+        lda     ovl_id
         sta     nombre
         lda     #>n_osbin
         sta     nombre+1
         jsr     dir_buscar
-        bcs     @fin
+        bcs     ovl_fin
         jsr     arch_abrir
-        lda     arch_tam                ; 57344 = $00E000
+        lda     arch_tam
         ora     arch_tam+2
         ora     arch_tam+3
-        bne     @fin
+        bne     :+
         lda     arch_tam+1
-        cmp     #$E0
-        bne     @fin
-        jsr     arch_contiguo           ; (deja el archivo al principio)
-        bcs     @fin
-        ldx     #3
-@c:     lda     arch_lba,x
-        sta     ovl_lba,x
-        dex
-        bpl     @c
-        inc     ovl_ok
-@fin:   rts
+        cmp     ovl_n
+        bne     :+
+        jmp     arch_contiguo           ; (deja el archivo al principio)
+:       sec
+        rts
 
 ; La cabecera iNES de una ROM UNIF (unif.s, en la ranura de la EEPROM), desde leer_cabecera.
 unif_leer:
@@ -100,22 +123,25 @@ ovl_cargar:
         sta     ovl_id
         lda     #OVL_E_NOHAY
         ldx     ovl_ok
-        beq     @err
+        beq     ovl_err
         jsr     banco_marca
+        ldx     #0
         lda     ovl_id
-        asl
+        bpl     :+
+        ldx     #4                      ; las ranuras $80 y $81: de EDFC/OSX.BIN (el bit 7 se pierde al multiplicar)
+:       asl
         asl
         asl                             ; 8 sectores por ranura
         clc
-        adc     ovl_lba
+        adc     ovl_lba,x
         sta     sd_lba
-        lda     ovl_lba+1
+        lda     ovl_lba+1,x
         adc     #0
         sta     sd_lba+1
-        lda     ovl_lba+2
+        lda     ovl_lba+2,x
         adc     #0
         sta     sd_lba+2
-        lda     ovl_lba+3
+        lda     ovl_lba+3,x
         adc     #0
         sta     sd_lba+3
         lda     #<OVL_RUN
@@ -155,9 +181,10 @@ ovl_cargar:
         clc
         rts
 @sd:    lda     #OVL_E_SD
-        bne     @err
+        bne     ovl_err
 @otra:  lda     #OVL_E_OTRA
-@err:   sta     fat_error
+ovl_err:
+        sta     fat_error
         sta     pt_err
         lda     #L_SD
         sec
@@ -177,10 +204,10 @@ ovl_rts:
 mj_inicial:
         llamar  OVL_MJ, 0
 ; principal: el registro del 111.RBF a EDFC/MJLOG.TXT (cb_ovl.s, ranura de las opciones) y luego mj_recargar.
-mj_log: lda     #OVL_OPC
+mj_log: lda     #OVL_CB
         jsr     ovl_cargar
         bcs     mj_recargar
-        jsr     OVL_TAB + 6
+        jsr     OVL_TAB + 3
 mj_recargar:
         llamar  OVL_MJ, 1
 mj_validar:                             ; desde leer_cabecera, con una ROM grande
@@ -253,6 +280,8 @@ fds_pend:
 
         .segment "RODATA"
 n_osbin:    .byte "OS      BIN"
+n_osxbin:   .byte "OSX     BIN"
+        .assert >n_osbin = >n_osxbin, error, "n_osbin y n_osxbin en la misma página (ovl_busca)"
 firma_ovl:  .byte "N8OV"
 firma_fds:  .byte "N8FD"
 id_compilacion:
@@ -260,9 +289,9 @@ id_compilacion:
 
 ; Desde mj_trozo (en la ranura del multijuego), con el trozo 0 ya copiado: cb_parche (cb_ovl.s, en la ranura de las
 ; opciones) y otra vez la del multijuego, para volver a donde estaba.
-mj_cb:  lda     #OVL_OPC
+mj_cb:  lda     #OVL_CB
         jsr     ovl_cargar
         bcs     :+
-        jsr     OVL_TAB + 3
+        jsr     OVL_TAB
 :       lda     #OVL_MJ
         jmp     ovl_cargar

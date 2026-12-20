@@ -106,7 +106,7 @@ if a.perfil:
     PERFIL0 = pathlib.Path(a.perfil).read_bytes()
 GRUPO = {i: PERFIL0[144 + i] for i in range(256) if PERFIL0[144 + i]} if PERFIL0 and len(PERFIL0) >= 400 else {}
 osdir = pathlib.Path(a.os).parent
-for n, datos in (('EDFC/OS.BIN', pathlib.Path(a.os).read_bytes()), ('EDFC/MAPS/255.RBF', b'RBF255' + bytes(2048)),
+for n, datos in (('EDFC/OS.BIN', pathlib.Path(a.os).read_bytes()), ('EDFC/OSX.BIN', (pathlib.Path(a.os).parent / 'OSX.BIN').read_bytes()), ('EDFC/MAPS/255.RBF', b'RBF255' + bytes(2048)),
                  ('EDFC/MAPROUT.BIN', (edfc / 'MAPROUT.BIN').read_bytes()), ('EDFC/LANG.BIN', (osdir / 'LANG.BIN').read_bytes()),
                  ('EDFC/MAPS/117.RBF', b'RBF117' + bytes(2048)), ('EDFC/NSFPLAY.BIN', (osdir / 'NSFPLAY.BIN').read_bytes()),
                  (NOMBRE, rom)):
@@ -340,7 +340,7 @@ class N8(Maquina, MMC5):
     def juego(self):
         return self.mapper == 5 and self.hi == 0 and self.bios_off() and self.rbf117()
 
-    def al_os(self):
+    def al_os_mj(self):
         self.mapper = 0xFF
         self.hi = self.hi_pend = 0
         self.fpga[142] = self.fpga[143] = 0xFF
@@ -369,7 +369,7 @@ class N8(Maquina, MMC5):
                     if self.vs == 3:
                         self.vs = 0
                         self.pend, self.vuelta = self.vuelta, 0
-                        self.al_os()
+                        self.al_os_mj()
                     else:
                         self.vs = 3
                     return v

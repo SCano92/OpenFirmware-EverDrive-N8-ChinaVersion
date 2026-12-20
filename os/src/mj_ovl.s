@@ -15,7 +15,7 @@
 ; reg 131 (el mapper del juego), en el 228 la escritura que eligió el banco otra vez (el 268 conserva sus registros en la
 ; FPGA), y salto a donde seguía (en la ROM, o en la RAM si el juego pidió el trozo desde ella: bit 7 de $5FF9) con la
 ; RAM de la CPU, A, X, Y, P y S como estaban (arranque.s guarda la RAM en el banco 9 de la PRG-RAM y los registros en
-; e_*). Lo último corre desde la zona de trabajo (TRAB, $D5C0 desde la 1.3.0: no usa la RAM ni la pila, que se están devolviendo) y
+; e_*). Lo último corre desde la zona de trabajo (TRAB, $D600 desde la 1.3.0: no usa la RAM ni la pila, que se están devolviendo) y
 ; un trozo de 31 bytes en la pila del juego, por debajo de S (lo que hay ahí ya no lo usa el juego). Solo vuelve si algo
 ; falla (y entonces el OS enseña su menú como en cualquier vuelta).
 ;
@@ -66,10 +66,10 @@ MJ_VEN    = $5FF8               ; FPGA (110.RBF), modo OS: lo pendiente (n8_os_i
 REG_MAPPER    = 131
 REG_MAPPER_HI = 141
 REG_RAM_BANCO = 129
-T_RUT     = $D5C0               ; zona de trabajo (TRAB; el menú la rehace al entrar en la carpeta): la rutina final,
-T_STUB    = $D640               ; el trozo que va a la pila del juego,
-T_DEST    = $D670               ; su sitio (S - ST_LEN - 4, en la página $0100)
-T_VEC     = $D672               ; y su dirección
+T_RUT     = $D600               ; zona de trabajo (TRAB; el menú la rehace al entrar en la carpeta): la rutina final,
+T_STUB    = $D680               ; el trozo que va a la pila del juego,
+T_DEST    = $D6B0               ; su sitio (S - ST_LEN - 4, en la página $0100)
+T_VEC     = $D6B2               ; y su dirección
 REG_C_IDX = 145                 ; FPGA (112.RBF): índice de la tabla de la caché
 REG_C_VAL = 146                 ; dato (bit 7 = cargada, bits 5-0 = hueco); el índice avanza solo
 REG_C_REF = 147                 ; borrar los bits de uso

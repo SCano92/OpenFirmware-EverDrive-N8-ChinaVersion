@@ -95,7 +95,7 @@ subprocess.run(['mkfs.fat', '-F', '16', '-s', '4', '--offset', '8192', '-n', 'N8
 os.environ['MTOOLS_SKIP_CHECK'] = '1'
 dest = f'{img}@@{8192 * 512}'
 subprocess.run(['mmd', '-i', dest, '::EDFC', '::EDFC/MAPS', '::EDFC/SAVE'], check=True)
-archivos = [('EDFC/OS.BIN', osbin), ('EDFC/MAPROUT.BIN', mr),
+archivos = [('EDFC/OS.BIN', osbin), ('EDFC/OSX.BIN', (pathlib.Path(a.os).parent / 'OSX.BIN').read_bytes()), ('EDFC/MAPROUT.BIN', mr),
             ('EDFC/LANG.BIN', (pathlib.Path(a.os).parent / 'LANG.BIN').read_bytes()),
             ('EDFC/NSFPLAY.BIN', (pathlib.Path(a.os).parent / 'NSFPLAY.BIN').read_bytes())]
 for r in sorted(set(v for v in mr if v != 0xFF)) + [255]:

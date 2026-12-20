@@ -7,6 +7,7 @@ las versiones alternas, v...-altN, no cuentan: la ALT1 es la v1.3.0.45-alt1 y da
   - 4 commits después:                     0.6.6.4
   - con cambios sin confirmar:             0.6.6.4*
 Sin git (o sin etiquetas) sale «0.0.0». El archivo solo se reescribe si cambia, para que make no recompile de más.
+Con N8_VERSION_OS=x.y.z[.n] se fija a mano (las betas llevan el número de la compilación probada: v1.3.0-beta3 = 1.3.0.9).
 Cabe en el título: «OpenFirmware N8 v» + 13 letras como mucho = 30 columnas.
 Con N8_BETA=1 (make BETA=1, lo de por defecto en las ramas de pruebas) define BETA_OS 1: el menú y «Acerca de» llevan
 «(BETA TEST)» encima del título. Una versión que va a una PR se compila con BETA=0.
@@ -21,6 +22,11 @@ RAIZ = pathlib.Path(__file__).resolve().parents[2]
 
 
 def version():
+    fija = os.environ.get('N8_VERSION_OS', '')
+    if fija:
+        if not re.fullmatch(r'\d+\.\d+\.\d+(\.\d+)?', fija) or len(fija) > 13:
+            sys.exit(f'N8_VERSION_OS no vale: {fija}')
+        return fija
     try:
         d = subprocess.run(['git', '-C', str(RAIZ), 'describe', '--tags', '--long', '--match', 'v[0-9]*', '--exclude', '*-alt*', '--dirty=*'],
                            capture_output=True, text=True, check=True).stdout.strip()

@@ -92,6 +92,8 @@ RBF114 = b'RBF114' + bytes(range(256)) * 8
 edfc = t / 'edfc'
 edfc.mkdir(exist_ok=True)
 shutil.copy(a.os, edfc / 'OS.BIN')
+if (pathlib.Path(a.os).parent / 'OSX.BIN').exists():   # las ranuras $80 y $81 (1.3.0.59)
+    shutil.copy(pathlib.Path(a.os).parent / 'OSX.BIN', edfc / 'OSX.BIN')
 (edfc / '255.RBF').write_bytes(b'RBF255' + bytes(2048))
 shutil.copy(pathlib.Path(a.os).parent / 'LANG.BIN', edfc / 'LANG.BIN')
 subprocess.run([sys.executable, '-I', str(RAIZ / 'hdl/tools/gen_maprout.py'), str(edfc / 'MAPROUT.BIN')], check=True,
@@ -105,7 +107,7 @@ subprocess.run(['mkfs.fat', '-F', '16', '-s', '4', '--offset', '8192', '-n', 'N8
 os.environ['MTOOLS_SKIP_CHECK'] = '1'
 dest = f'{img}@@{8192 * 512}'
 subprocess.run(['mmd', '-i', dest, '::EDFC', '::EDFC/MAPS', '::EDFC/SAVE'], check=True)
-for n, datos in (('EDFC/OS.BIN', (edfc / 'OS.BIN').read_bytes()), ('EDFC/MAPS/255.RBF', (edfc / '255.RBF').read_bytes()),
+for n, datos in (('EDFC/OS.BIN', (edfc / 'OS.BIN').read_bytes()), ('EDFC/OSX.BIN', (pathlib.Path(a.os).parent / 'OSX.BIN').read_bytes()), ('EDFC/MAPS/255.RBF', (edfc / '255.RBF').read_bytes()),
                  ('EDFC/MAPROUT.BIN', (edfc / 'MAPROUT.BIN').read_bytes()), ('EDFC/LANG.BIN', (edfc / 'LANG.BIN').read_bytes()),
                  ('EDFC/MAPS/114.RBF', RBF114), ('EDFC/NSFPLAY.BIN', (pathlib.Path(a.os).parent / 'NSFPLAY.BIN').read_bytes()),
                  (NOMBRE, rom)):
@@ -146,7 +148,7 @@ class N8(Maquina):
             p = {0: (0xFE if self.pm else self.r[6]), 1: self.r[7], 2: (self.r[6] if self.pm else 0xFE), 3: 0xFF}[slot]
         return (p & (0x3F ^ (self.ex[3] & 0x3F))) | self.ex[1]
 
-    def al_os(self):
+    def al_os_mj(self):
         self.mapper = 0xFF
         self.hi = self.hi_pend = 0
         self.fpga[142] = self.fpga[143] = 0xFF
@@ -157,7 +159,7 @@ class N8(Maquina):
                 v = (0x6C, 0xFC, 0xFF)[self.vs - 1]
                 if self.vs == 3:
                     self.vs = 0
-                    self.al_os()
+                    self.al_os_mj()
                     self.pend, self.vuelta = self.vuelta, 0
                 else:
                     self.vs += 1
@@ -200,7 +202,7 @@ class N8(Maquina):
                 self.pend, self.pet, self.vuelta = 1, 1, 0
                 self.vueltas.append((self.pedido, 1, self.pc_ret))
                 self.antes = (bytes(self.ram), self.cpu.a, self.cpu.x, self.cpu.y, self.cpu.s, list(self.ex), list(self.r))
-                self.al_os()
+                self.al_os_mj()
                 return
         if a == 0x4401 and self.mapper == 0xFF and self.rbf114() and not self.configurando:
             if self.sel == 144:

@@ -35,6 +35,8 @@ NOMBRE = 'Action 52 (USA) (Unl).nes'
 edfc = t / 'edfc'
 edfc.mkdir(exist_ok=True)
 shutil.copy(a.os, edfc / 'OS.BIN')
+if (pathlib.Path(a.os).parent / 'OSX.BIN').exists():   # las ranuras $80 y $81 (1.3.0.59)
+    shutil.copy(pathlib.Path(a.os).parent / 'OSX.BIN', edfc / 'OSX.BIN')
 (edfc / '255.RBF').write_bytes(b'RBF255' + bytes(2048))
 shutil.copy(pathlib.Path(a.os).parent / 'LANG.BIN', edfc / 'LANG.BIN')
 subprocess.run([sys.executable, '-I', str(RAIZ / 'hdl/tools/gen_maprout.py'), str(edfc / 'MAPROUT.BIN')], check=True,

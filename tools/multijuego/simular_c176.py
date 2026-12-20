@@ -57,6 +57,8 @@ RUTINA = bytes.fromhex('8a48a5c12a2a8df55fa5c10aaaa9068d00808e0180a9078d0080e88e
 edfc = t / 'edfc'
 edfc.mkdir(exist_ok=True)
 shutil.copy(a.os, edfc / 'OS.BIN')
+if (pathlib.Path(a.os).parent / 'OSX.BIN').exists():   # las ranuras $80 y $81 (1.3.0.59)
+    shutil.copy(pathlib.Path(a.os).parent / 'OSX.BIN', edfc / 'OSX.BIN')
 (edfc / '255.RBF').write_bytes(b'RBF255' + bytes(2048))
 shutil.copy(pathlib.Path(a.os).parent / 'LANG.BIN', edfc / 'LANG.BIN')
 subprocess.run([sys.executable, '-I', str(RAIZ / 'hdl/tools/gen_maprout.py'), str(edfc / 'MAPROUT.BIN')], check=True,
@@ -70,7 +72,7 @@ subprocess.run(['mkfs.fat', '-F', '16', '-s', '4', '--offset', '8192', '-n', 'N8
 os.environ['MTOOLS_SKIP_CHECK'] = '1'
 dest = f'{img}@@{8192 * 512}'
 subprocess.run(['mmd', '-i', dest, '::EDFC', '::EDFC/MAPS', '::EDFC/SAVE'], check=True)
-for n, datos in (('EDFC/OS.BIN', (edfc / 'OS.BIN').read_bytes()), ('EDFC/MAPS/255.RBF', (edfc / '255.RBF').read_bytes()),
+for n, datos in (('EDFC/OS.BIN', (edfc / 'OS.BIN').read_bytes()), ('EDFC/OSX.BIN', (pathlib.Path(a.os).parent / 'OSX.BIN').read_bytes()), ('EDFC/MAPS/255.RBF', (edfc / '255.RBF').read_bytes()),
                  ('EDFC/MAPROUT.BIN', (edfc / 'MAPROUT.BIN').read_bytes()), ('EDFC/LANG.BIN', (edfc / 'LANG.BIN').read_bytes()),
                  ('EDFC/MAPS/115.RBF', RBF115), ('EDFC/NSFPLAY.BIN', (pathlib.Path(a.os).parent / 'NSFPLAY.BIN').read_bytes()),
                  (NOMBRE, rom)):
@@ -152,7 +154,7 @@ class N8(Maquina):
     def juego(self):
         return self.mapper == 176 and self.hi == 0 and self.bios_off() and self.rbf115()
 
-    def al_os(self):
+    def al_os_mj(self):
         self.mapper = 0xFF
         self.hi = self.hi_pend = self.sub = self.sub_pend = 0
         self.fpga[142] = self.fpga[143] = 0xFF
@@ -181,7 +183,7 @@ class N8(Maquina):
                     if self.vs == 3:                         # vs_ret: al modo OS al acabar la tercera
                         self.vs = self.c_esp = 0
                         self.pend, self.vuelta = self.vuelta, 0
-                        self.al_os()
+                        self.al_os_mj()
                     else:
                         self.vs = 3
                     self._tras(False, a)

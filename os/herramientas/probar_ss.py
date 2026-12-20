@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""probar_ss.py --bios BIOS.bin --rbf 255.RBF --trabajo DIR — Prueba los save states del OS (ss.s, fase 1) en el modelo de
+"""probar_ss.py --bios BIOS.bin --rbf 255.RBF --trabajo DIR — Prueba los save states del OS (ss.s y ss_res.s, fases 1 y 2) en el modelo de
 tools/bios (maquina.py lleva un modelo del motor de la FPGA, hdl/rtl/ss_motor.v). GPL-3.0-or-later, código propio.
 
 Con la BIOS real y una SD de prueba: la opción «Save states» en Sí, un juego NROM con CHR-RAM y PRG-RAM (un programa propio
 que cuenta fotogramas en la NMI y lee el mando) y otros mappers. Comprueba que al lanzar se crea EDFC/STATES y el .sst
 (contiguo, 96 KiB), que el gancho corre en cada NMI sin cambiar el juego, que Abajo+Start guarda en la SD (y en la PRG-RAM) y
 el juego sigue igual, que Arriba+Start lo carga (RAM, nametables, CHR-RAM, PRG-RAM, paleta, OAM, registros de la PPU y de la
-APU, A/X/Y/S, el registro del mapper) y que sin archivo usa la copia de la PRG-RAM; sin nada que cargar, el juego sigue."""
+APU, A/X/Y/S, el registro del mapper) y que sin archivo usa la copia de la PRG-RAM; sin nada que cargar, el juego sigue.
+Fase 2: los mensajes de texto, el menú dentro del juego (Arriba+Select: ranuras 1-4, volver al juego, volver al menú del OS),
+las combinaciones de Opciones (N8OP +19..+22), MMC1 (con el registro serie a medias) y MMC3, y un .sst de la versión 1."""
 import argparse, os, pathlib, shutil, subprocess, sys
 
 RAIZ = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ / 'tools/bios'))
 from maquina import Maquina, SD   # noqa: E402
+import ss_mapas                    # noqa: E402
+sys.path.insert(0, str(RAIZ / 'hdl/tools'))
+import gen_ss_mapas               # noqa: E402  (las direcciones de los registros de cada mapper)
+import random                     # noqa: E402
 Maquina.ROJO = True                 # la fila elegida (registro 142) sale con ▶ en m.pantalla()
 
 p = argparse.ArgumentParser()
@@ -26,6 +32,8 @@ t = pathlib.Path(a.trabajo)
 t.mkdir(parents=True, exist_ok=True)
 (t / 'edfc').mkdir(exist_ok=True)
 shutil.copy(a.os, t / 'edfc/OS.BIN')
+if (pathlib.Path(a.os).parent / 'OSX.BIN').exists():   # las ranuras $80 y $81 (1.3.0.59)
+    shutil.copy(pathlib.Path(a.os).parent / 'OSX.BIN', t / 'edfc/OSX.BIN')
 shutil.copy(a.rbf, t / 'edfc/255.RBF')
 shutil.copy(pathlib.Path(a.os).parent / 'LANG.BIN', t / 'edfc/LANG.BIN')
 os.environ.setdefault('MTOOLS_SKIP_CHECK', '1')
@@ -101,7 +109,7 @@ def rom_juego(mapper=0, semilla=0):
 
 # ------------------------------------------------------------------ la SD
 maprout = bytearray([0xFF]) * 512
-for mp in (0, 1, 2, 3, 7):
+for mp in ss_mapas.ADMITIDOS:                  # (en la consola el FCG va al 103: aquí da igual, el RBF es de mentira)
     maprout[mp] = 100
 (t / 'edfc/MAPROUT.BIN').write_bytes(maprout)
 rbf100 = bytes((i * 7 + 1) & 0xFF for i in range(51200))
@@ -183,14 +191,36 @@ def pulsar(m, combo):
     return m.ganchos - antes
 
 def ss_reg(m):
-    return bytes(m.prgram[0x10160:0x10170])
+    return bytes(m.prgram[0x10160:0x10172])
 
 def bloque_sd(m, ruta='EDFC/STATES/JUEGO.sst'):
     d = leer_archivo(m, ruta)
     return d
 
 def bloque_ram(m):
+    """La zona A (bancos 9-11): el estado capturado al entrar."""
     return bytes(m.prgram[0x12000:0x18000])
+
+def bloque_b(m):
+    """La zona B (bancos 5-7): lo cargado, o la copia sin archivo."""
+    return bytes(m.prgram[0x0A000:0x10000])
+
+def pantalla_ss(m, condicion=lambda m: m.ss_ctl & 1, mas=2000):
+    """Corre hasta que el modo SS enciende la vista de la fuente (mensaje o menú) y devuelve la pantalla como texto."""
+    m.correr(4_000_000, lambda m: m.ss_os and condicion(m), nmi_cada=NMI_CADA)
+    m.correr(mas)
+    return m.pantalla()
+
+def acabar(m):
+    m.correr(4_000_000, lambda m: m.ppu_ctrl & 0x80 and m.cpu.pc >= 0xC000 and not m.ss_os, nmi_cada=NMI_CADA)
+    m.correr(100)
+
+def tecla_menu(m, mascara):
+    """Una pulsación dentro del menú (lee el mando él mismo, sin NMI)."""
+    m.pad = mascara
+    m.correr(3000)
+    m.pad = 0
+    m.correr(3000)
 
 
 # ================================================================== 1. lanzar con la opción: carpeta y archivo nuevos
@@ -203,7 +233,7 @@ comprobar(ok and m.mapper == 0, f'JUEGO.NES se lanza (mapper {m.mapper})')
 r = ss_reg(m)
 comprobar(r[:4] == b'N8SS' and r[4] == 1 and r[9] == 0 and r[12] == 0 and r[13] == 1,
           f'SS_REG en el banco 8: firma, archivo usable, mapper 0, CHR-RAM, PRG 16 KiB ({r.hex()})')
-comprobar(m.fpga.get(144) == 1, 'reg 144 = 1: el gancho activo')
+comprobar(m.fpga.get(144) == 1, 'reg 144 = 1: el gancho activo (sin el modo espía)')
 comprobar(r[15] == 1, 'SS_REG +15 = 1: la FPGA ve el dato de la APU (como en la Famicom)')
 comprobar(m.m4k[:3] == bytes([0x8D, 0xF0, 0x43]) and m.m4k[0x100:0x103] == bytes([0x8D, 0xF6, 0x43]),
           'la M4K tiene el sondeo ($4200) y la salida ($4300)')
@@ -214,7 +244,9 @@ comprobar(not fsck(m), f'fsck.fat sin avisos tras crear la carpeta y el archivo 
 lba = int.from_bytes(r[5:9], 'little')
 comprobar(bytes(m.sd.img[lba * 512:(lba + 192) * 512]) == sst, f'el sector apuntado ({lba}) es el principio del .sst, contiguo')
 res = etiquetas['__SSRES_RUN__'] & 0x7FFF
-comprobar(m.prgram[0x18000 | res] == 0xA9, 'el residente está en la zona de trabajo ($D5C0)')
+comprobar(m.prgram[0x18000 | res] == 0xA9, 'el residente está en la zona de trabajo ($D600)')
+comprobar(r[16] == 0 and r[17] == 4, f'SS_REG: ranura actual 1, el archivo tiene 4 ranuras ({r[16]}, {r[17]})')
+comprobar(m.ss_combos == [0x14, 0x18, 0x28], f'las combinaciones de fábrica en el motor ({m.ss_combos})')
 if a.volcar:
     v = pathlib.Path(a.volcar)
     v.mkdir(parents=True, exist_ok=True)
@@ -224,21 +256,25 @@ if a.volcar:
 # ================================================================== 2. el juego corre con el gancho en cada NMI
 m.correr(3000)
 fotogramas(m, 10)
-g0, c0 = m.ganchos, m.ram[0x12]
+g0, k0, c0 = m.ganchos, m.sondeos_cortos, m.ram[0x12]
 fotogramas(m, 20)
-comprobar(m.ganchos - g0 == 20 and (m.ram[0x12] - c0) & 0xFF == 20 and m.ram[0x11] == 0,
-          f'20 fotogramas: 20 ganchos y el NMI del juego 20 veces, mando a 0 ({m.ganchos - g0}, {(m.ram[0x12] - c0) & 0xFF})')
+comprobar(m.ganchos - g0 == 20 and m.sondeos_cortos - k0 == 20 and (m.ram[0x12] - c0) & 0xFF == 20 and m.ram[0x11] == 0,
+          f'20 fotogramas: 20 ganchos con el sondeo corto (4 lecturas: issue #34), el NMI del juego 20 veces, mando a 0 '
+          f'({m.ganchos - g0}, {m.sondeos_cortos - k0}, {(m.ram[0x12] - c0) & 0xFF})')
 fotogramas(m, 2, 0x81)
 comprobar(m.ram[0x11] == 0x81 and m.ss_accion == 0, 'el juego lee su mando (A+Derecha) igual que sin gancho; sin acción')
 
 # ================================================================== 3. guardar (Abajo+Start)
 ram_antes = bytes(m.ram)
 pila = m.cpu.s
+m.pal[0x10] = 0x22                             # una PPU que no refleja $3F10 en $3F00 al leer (issue #32): otro color ahí
 n = pulsar(m, 0x14)
+comprobar(m.pal[0] == 0x0F and m.pal[0x10] == 0x0F,
+          f'guardar: $3F10 se repone con el color de $3F00, no con lo leído (issue #32) ({m.pal[0]:02X} {m.pal[0x10]:02X})')
 sst = bloque_sd(m)
 cab = sst[:512]
-comprobar(cab[:4] == b'N8ST' and cab[4] == 1 and cab[5] == 0 and cab[8] == 0 and cab[9] == 1,
-          f'guardar: la cabecera del .sst («N8ST», versión 1, mapper 0, CHR-RAM, PRG 1) ({cab[:16].hex()})')
+comprobar(cab[:4] == b'N8ST' and cab[4] == 2 and cab[5] == 0 and cab[8] == 0 and cab[9] == 1,
+          f'guardar: la cabecera del .sst («N8ST», versión 2, mapper 0, CHR-RAM, PRG 1) ({cab[:16].hex()})')
 s_ = cab[19]
 comprobar(sst[0x200 + 0x100 + ((s_ + 3) & 0xFF)] == 0xC0 and sst[0x200 + 0x300] == ram_antes[0x300],
           f'guardar: la RAM de la consola en el bloque, con el NMI en la pila (S = {s_:02X}, vuelta a $C0xx)')
@@ -305,15 +341,15 @@ m.correr(3000)
 fotogramas(m, 5)
 c = m.ram[0x12]
 pulsar(m, 0x18)
-comprobar(not m.ss_os and m.ram[0x12] == (c + 2) & 0xFF and m.prgram[0] == 0x11,
+comprobar(not m.ss_os and m.ram[0x12] in ((c + 2) & 0xFF, (c + 3) & 0xFF) and m.prgram[0] == 0x11,   # (espía: un NMI más tarde)
           f'cargar sin nada guardado (el .sst lleno de $FF): el juego sigue como estaba ({m.ram[0x12]:02X})')
 m.prgram[0x10164] = 0                          # SS_REG+4 = 0: sin archivo (no se pudo crear o no está contiguo)
 sd_antes = bytes(m.sd.img)
 fotogramas(m, 5)
 pulsar(m, 0x14)
 g = m.ram[0x12]
-comprobar(bytes(m.sd.img) == sd_antes and bloque_ram(m)[:4] == b'N8ST',
-          'guardar sin archivo: la SD no se toca y el bloque queda en la PRG-RAM (fondo amarillo)')
+comprobar(bytes(m.sd.img) == sd_antes and bloque_b(m)[:4] == b'N8ST',
+          'guardar sin archivo: la SD no se toca y el bloque queda en la PRG-RAM (zona B, «solo en memoria»)')
 fotogramas(m, 20)
 m.prgram[0] = 0x77; m.nt[0] = 0x78
 pulsar(m, 0x18)
@@ -325,32 +361,320 @@ img8 = imagen('ss8.img', {'UX.NES': rom_juego(2), 'AX.NES': rom_juego(7), 'MMC1.
 for nombre, mapper, valor in (('UX', 2, 0x05), ('AX', 7, 0x13)):
     m, _ = arrancar(img8)
     lanzar(m, nombre)
-    comprobar(m.fpga.get(144) == 1, f'{nombre}.NES (mapper {mapper}): gancho activo')
+    comprobar(m.fpga.get(144, 0) & 1, f'{nombre}.NES (mapper {mapper}): gancho activo')
     m.correr(3000)
-    m.map_ultimo = valor                       # (el juego de prueba no escribe el registro: se pone a mano)
+    m.mapper_escribir(0x8000, valor)           # (el juego de prueba no escribe el registro: se pone a mano)
     fotogramas(m, 5)
     pulsar(m, 0x14)
-    m.map_ultimo = 0
+    m.mapper_escribir(0x8000, 0)
     fotogramas(m, 5)
     pulsar(m, 0x18)
-    comprobar(m.map_ultimo == valor, f'{nombre}.NES: al cargar, la salida escribe el registro del mapper (${m.map_ultimo:02X})')
-m, _ = arrancar(img8)
+    comprobar(m.mapper_exportar()[0] == valor, f'{nombre}.NES: al cargar, la salida escribe el registro del mapper (${m.mapper_exportar()[0]:02X})')
+
+# ================================================================== 10. MMC1 y MMC3: sus registros vuelven al cargar
+img10 = imagen('ss10.img', {'MMC1.NES': rom_juego(1), 'MMC3.NES': rom_juego(4)}, states=True)
+m, _ = arrancar(img10)
 lanzar(m, 'MMC1')
-comprobar(m.fpga.get(144) is None and m.mapper == 1, 'MMC1.NES (mapper 1): sin gancho (no lo admite la fase 1)')
+comprobar(m.fpga.get(144, 0) & 1, 'MMC1.NES (mapper 1): gancho activo')
+m.correr(3000)
+for reg, val in ((0x8000, 0x12), (0xA000, 0x03), (0xC000, 0x05), (0xE000, 0x07)):   # (el juego de prueba no los escribe)
+    for i in range(5):
+        m.mapper_escribir(reg, (val >> i) & 1)
+m.mapper_escribir(0x8000, 1); m.mapper_escribir(0x8000, 0)        # dos bits a medias en el serie
+guardado = list(m.mmc1)
+fotogramas(m, 5)
+pulsar(m, 0x14)
+comprobar(m.mmc1 == guardado, f'MMC1: guardar no toca el mapper ({m.mmc1})')
+m.mapper_escribir(0x8000, 0x80)
+for i in range(5):
+    m.mapper_escribir(0xE000, (0x0A >> i) & 1)
+fotogramas(m, 5)
+n0 = len(m.map_escrituras)
+pulsar(m, 0x18)
+comprobar(m.mmc1 == guardado, f'MMC1: al cargar, control, CHR 0, CHR 1, PRG y el serie a medias como al guardar '
+          f'({m.mmc1} {guardado})')
+n_ = sum(1 for a_, _ in m.map_escrituras[n0:] if a_ >= 0x8000)
+comprobar(n_ == 1 + 20 + 2, f'MMC1: 23 escrituras en la salida ({n_})')
+
+m, _ = arrancar(img10)
+lanzar(m, 'MMC3')
+comprobar(m.fpga.get(144, 0) & 1, 'MMC3.NES (mapper 4): gancho activo')
+m.correr(3000)
+for i in range(8):
+    m.mapper_escribir(0x8000, 0x40 | i); m.mapper_escribir(0x8001, 0x10 + i)
+for a_, v_ in ((0x8000, 0xC3), (0xA000, 0x01), (0xA001, 0x80), (0xC000, 0x37), (0xC001, 0), (0xE001, 0)):
+    m.mapper_escribir(a_, v_)
+guardado = list(m.mmc3)
+fotogramas(m, 5)
+pulsar(m, 0x14)
+sst = bloque_sd(m, 'EDFC/STATES/MMC3.sst')
+comprobar(sst[96:96 + 13] == bytes(guardado), f'MMC3: los 16 bytes del mapper en la cabecera ({sst[96:112].hex()})')
+for i in range(8):
+    m.mapper_escribir(0x8000, i); m.mapper_escribir(0x8001, 0x30 + i)
+for a_, v_ in ((0xA000, 0), (0xA001, 0x40), (0xC000, 0x99), (0xE000, 0)):
+    m.mapper_escribir(a_, v_)
+fotogramas(m, 5)
+pulsar(m, 0x18)
+comprobar(m.mmc3 == guardado, f'MMC3: al cargar, R0-R7, $8000, $A000, $A001, latch e IRQ como al guardar ({m.mmc3})')
+comprobar((0xC001, 0) in m.map_escrituras[-3:] or any(a_ == 0xC001 for a_, _ in m.map_escrituras[-4:]),
+          'MMC3: la salida recarga el contador ($C001)')
+
+# ================================================================== 10b. fase 3: los mappers nuevos (tools/bios/ss_mapas.py)
+# Para cada uno: escrituras al azar en sus registros, guardar (el mapper no cambia), más escrituras y cargar: el programa de
+# salida (la tabla del OS) lo deja como al guardar. El 79 también en la NES (el dato de $4100 no llega: se repone en $5100).
+FASE3 = [n for n in sorted(ss_mapas.ADMITIDOS) if n not in (0, 1, 2, 3, 4, 7, 155)]
+def rom_sin_prgram(n):
+    # el juego de prueba escribe $6000 y $6001 (PRG-RAM): con los mappers que tienen ahí sus registros (86, 87, 140, 184,
+    # 37, 47, 115, 189) cambiaría el mapper en cada NMI. Aquí esas dos escrituras van a la RAM ($0700, $0701).
+    r = bytearray(rom_juego(n))
+    for x in (b'\x8D\x00\x60', b'\x8D\x01\x60'):
+        i = r.find(x, 16)
+        assert i > 0
+        r[i + 2] = 0x07
+    return bytes(r)
+imgs10b = {}                                    # (pocos juegos por SD: lanzar() solo baja el cursor por una página)
+for k in range(0, len(FASE3), 8):
+    img_ = imagen(f'ss10b{k}.img', {f'M{n}.NES': rom_sin_prgram(n) for n in FASE3[k:k + 8]}, states=True)
+    for n in FASE3[k:k + 8]:
+        imgs10b[n] = img_
+rnd = random.Random(0x3A)
+for n in FASE3 + ['79n']:
+    nes = n == '79n'
+    n = 79 if nes else n
+    Maquina.NES_APU_CIEGA = nes
+    m, _ = arrancar(imgs10b[n])
+    lanzar(m, f'M{n}')
+    comprobar(m.mapper == n, f'M{n}.NES: lanzado (mapper {m.mapper})')
+    nom = f'M{n}.NES' + (' en la NES' if nes else '')
+    if not m.fpga.get(144, 0) & 1:
+        comprobar(False, f'{nom}: gancho activo')
+        continue
+    m.correr(3000)
+    def azar(k):
+        for _ in range(k):
+            a_, msk = rnd.choice(gen_ss_mapas.DIRS[n])
+            if a_ == 'P':                       # una lectura de la PPU (los latches del MMC2/MMC4)
+                m.mapa.ppu_leer(msk)
+                continue
+            v_ = rnd.randrange(256) & (0xFF if msk is None else msk)
+            m.mapper_escribir(a_, v_)
+    azar(60)
+    guardado = m.mapa.exportar()
+    fotogramas(m, 5)
+    pulsar(m, 0x14)
+    igual = lambda: ss_mapas.comparables(n, m.mapa.exportar()) == ss_mapas.comparables(n, guardado)
+    ok1 = igual()
+    azar(40)
+    fotogramas(m, 5)
+    n0 = len(m.map_escrituras)
+    pulsar(m, 0x18)
+    esperadas = ss_mapas.reponer(n, guardado)
+    hechas = [e for e in m.map_escrituras[n0:] if e[0] >= 0x8000 or e[0] < 0x6000 or e in esperadas]
+    comprobar(ok1 and igual() and hechas[:len(esperadas)] == esperadas,
+              f'{nom}: guardar no toca el mapper y cargar lo repone con su tabla ({len(esperadas)} escrituras)'
+              + ('' if ok1 and igual() and hechas[:len(esperadas)] == esperadas else
+                 f' {ok1} {igual()} {guardado} {m.mapa.exportar()} {hechas[:6]} {esperadas[:6]}'))
+Maquina.NES_APU_CIEGA = False
+
+# ================================================================== 11. mensajes, ranuras y el menú dentro del juego
+img11 = imagen('ss11.img', {'JUEGO.NES': rom_juego(0)}, states=True)
+m, _ = arrancar(img11)
+lanzar(m, 'JUEGO')
+m.correr(3000)
+fotogramas(m, 5)
+fotogramas(m, 3, 0x14)
+p_ = pantalla_ss(m)
+comprobar('Guardado en la ranura 1' in p_, 'guardar: el mensaje «Guardado en la ranura 1» (español)')
+acabar(m)
+comprobar(m.nt[0] == 0x33 and m.chr[0] == 0x22 and m.pal[1] == 0x16 and m.ss_ctl == 0,
+          'tras el mensaje: nametables, CHR-RAM y paleta del juego otra vez, sin la vista de la fuente')
+# el menú: Arriba+Select
+c = m.ram[0x12]
+fotogramas(m, 3, 0x28)
+p_ = pantalla_ss(m)
+comprobar('SAVE STATES' in p_ and 'Guardar en la ranura 1' in p_ and 'Cargar la ranura 1' in p_ and 'Volver al juego' in p_
+          and 'Volver al menú del OS' in p_, 'menú: título y las cuatro opciones')
+comprobar(list(m.pal[0:12:4]) == [0x0F, 0x0F, 0x0F] and m.pal[1] == 0x30 and m.pal[5] == 0x16 and m.pal[9] == 0x28,
+          f'menú: los colores del tema del OS (clásico: fondo, texto, fila elegida, línea de información) ({bytes(m.pal[:12]).hex()})')
+comprobar('Ranura 1: ocupada' in p_ and 'Ranura 2: vacía' in p_ and 'Ranura 4: vacía' in p_, 'menú: el estado de las ranuras')
+tecla_menu(m, 0x01); tecla_menu(m, 0x01)         # derecha dos veces: la ranura 3
+p_ = m.pantalla()
+comprobar('Guardar en la ranura 3' in p_ and 'Cargar la ranura 3' in p_, 'menú: ▶ cambia la ranura (3)')
+comprobar(any(l.lstrip().startswith('▶ Guardar') or '▶ Guardar' in l for l in p_.split('\n')), 'menú: el cursor en «Guardar»')
+m.pad = 0x80                                       # A: guardar en la 3
+m.correr(3000)
+m.pad = 0
+p_ = pantalla_ss(m, lambda m: 'Guardado en la ranura 3' in m.pantalla(), 200)
+comprobar('Guardado en la ranura 3' in p_, 'menú: guardar en la ranura 3 y su mensaje')
+acabar(m)
+sst = bloque_sd(m)
+comprobar(sst[2 * 48 * 512:2 * 48 * 512 + 4] == b'N8ST' and sst[48 * 512:48 * 512 + 4] != b'N8ST',
+          'la ranura 3 del .sst (sectores 96-143) tiene el bloque; la 2, no')
+comprobar(ss_reg(m)[16] == 2, 'la ranura actual pasa a ser la 3 (SS_REG +16)')
+g3 = m.ram[0x12]
+fotogramas(m, 20)
+m.prgram[0] = 0x66
+pulsar(m, 0x18)                                    # Arriba+Start: carga la ranura actual (3)
+comprobar(m.ram[0x12] == g3 and m.prgram[0] == 0x11, f'cargar con las teclas: la ranura actual (3) ({m.ram[0x12]:02X} {g3:02X})')
+# el menú: cargar una ranura vacía (la 2): el juego sigue como estaba (el contador: +1 del primer fotograma y +1 del NMI de vuelta)
+c = m.ram[0x12]
+fotogramas(m, 3, 0x28)
+pantalla_ss(m)
+tecla_menu(m, 0x02)                                # izquierda: la 2
+tecla_menu(m, 0x04)                                # abajo: «Cargar»
+m.pad = 0x80
+m.correr(3000)
+m.pad = 0
+p_ = pantalla_ss(m, lambda m: 'Nada en la ranura 2' in m.pantalla(), 200)
+comprobar('Nada en la ranura 2' in p_, 'menú: cargar la ranura 2 (vacía): «Nada en la ranura 2»')
+acabar(m)
+comprobar(m.ram[0x12] in ((c + 2) & 0xFF, (c + 3) & 0xFF) and m.nt[0] == 0x33, f'... y el juego sigue como estaba ({m.ram[0x12]:02X} {c:02X})')
+# volver al juego (B). (Antes, dos fotogramas sin nada: el motor no repite si no ve soltar la combinación)
+fotogramas(m, 2)
+c = m.ram[0x12]
+fotogramas(m, 3, 0x28)
+pantalla_ss(m)
+tecla_menu(m, 0x40)
+acabar(m)
+comprobar(not m.ss_os and m.ram[0x12] in ((c + 2) & 0xFF, (c + 3) & 0xFF) and m.nt[0] == 0x33 and m.chr[0] == 0x22,   # (espía: +1)
+          f'menú: B vuelve al juego tal cual ({m.ss_os} {m.ram[0x12]:02X} {c:02X} {m.nt[0]:02X} {m.chr[0]:02X} pc {m.cpu.pc:04X})')
+# un .sst de la versión 1 en la ranura 1: se ve vacía
+img_ = bytearray(m.sd.img)
+lba = int.from_bytes(ss_reg(m)[5:9], 'little')
+img_[lba * 512 + 4] = 1
+m.sd.img[:] = img_
+fotogramas(m, 2)
+fotogramas(m, 3, 0x28)
+p_ = pantalla_ss(m)
+comprobar('Ranura 1: vacía' in p_ and 'Ranura 3: ocupada' in p_, 'menú: un bloque de la versión 1 se ve como vacío')
+# volver al menú del OS
+for _ in range(3):
+    tecla_menu(m, 0x04)                            # abajo, abajo, abajo: «Volver al menú del OS»
+m.pad = 0x80
+m.correr(6000)
+m.pad = 0
+comprobar(m.al_os == 1 and m.mapper == 0xFF, f'({m.al_os} {m.mapper} {m.ss_os} pc {m.cpu.pc:04X}) menú: «Volver al menú del OS» pone la FPGA en el modo OS')
+m.correr(3_000_000, nmi_cada=9000)
+comprobar('JUEGO' in m.pantalla() and m.mapper == 0xFF, 'y el OS vuelve a su lista (entra por su RESET, como una VUELTA)')
+
+# ================================================================== 12. las combinaciones de Opciones (N8OP +19..+22)
+def n8op_teclas(m, g, c, me, suma=None):
+    m.prgram[0x10120 + 19:0x10120 + 23] = bytes([g, c, me, (g + c + me + 0xA5) & 0xFF if suma is None else suma])
+m = Maquina(bios, SD(pathlib.Path(img11).read_bytes(), sdhc=True))
+m.arrancar_bios(); n8op(m); n8op_teclas(m, 8, 2, 7)
+m.correr(2_500_000, nmi_cada=9000)
+lanzar(m, 'JUEGO')
+comprobar(m.ss_combos == [0x60, 0x12, 0x21], f'N8OP +19..+22: Select+B, Izquierda+Start y Derecha+Select al motor ({m.ss_combos})')
+m.correr(3000)
+fotogramas(m, 5)
+e = m.entradas
+pulsar(m, 0x14)
+comprobar(m.entradas == e, 'con otras teclas, Abajo+Start ya no guarda')
+pulsar(m, 0x60)
+comprobar(m.entradas == e + 1, 'Select+B guarda')
+m = Maquina(bios, SD(pathlib.Path(img11).read_bytes(), sdhc=True))
+m.arrancar_bios(); n8op(m); n8op_teclas(m, 1, 1, 5)          # dos iguales: de fábrica
+m.correr(2_500_000, nmi_cada=9000)
+lanzar(m, 'JUEGO')
+comprobar(m.ss_combos == [0x14, 0x18, 0x28], f'N8OP con dos teclas iguales: las de fábrica ({m.ss_combos})')
+# issue #32: guardar y cargar desactivadas (índice 9 = $FF, que no se puede pulsar); el menú sigue
+m = Maquina(bios, SD(pathlib.Path(img11).read_bytes(), sdhc=True))
+m.arrancar_bios(); n8op(m); n8op_teclas(m, 9, 9, 5)
+m.correr(2_500_000, nmi_cada=9000)
+lanzar(m, 'JUEGO')
+comprobar(m.ss_combos == [0xFF, 0xFF, 0x28], f'N8OP con guardar y cargar desactivadas: $FF, $FF y Arriba+Select al motor ({m.ss_combos})')
+m.correr(3000)
+fotogramas(m, 5)
+e = m.entradas
+pulsar(m, 0x14)
+pulsar(m, 0x18)
+comprobar(m.entradas == e, 'teclas rápidas desactivadas: Abajo+Start y Arriba+Start no hacen nada')
+fotogramas(m, 3, 0x28)
+comprobar('SAVE STATES' in pantalla_ss(m), 'teclas rápidas desactivadas: Arriba+Select abre el menú')
+m = Maquina(bios, SD(pathlib.Path(img11).read_bytes(), sdhc=True))
+m.arrancar_bios(); n8op(m); n8op_teclas(m, 0, 1, 9)          # el menú desactivado no vale: de fábrica
+m.correr(2_500_000, nmi_cada=9000)
+lanzar(m, 'JUEGO')
+comprobar(m.ss_combos == [0x14, 0x18, 0x28], f'N8OP con el menú desactivado: las de fábrica ({m.ss_combos})')
+
+# ================================================================== 7b. fase 3: paleta y OAM sin leer la PPU, soltar botones
+m, _ = arrancar(img7)
+lanzar(m, 'JUEGO')
+m.correr(3000)
+fotogramas(m, 5)
+comprobar(m.m4k[0xE1] == 0x16 and m.m4k[0xE0 + 5] == 0xFF,
+          f'la copia de la paleta: $3F01 = $16 (lo que escribió el juego) y $FF lo no escrito ({m.m4k[0xE1]:02X} {m.m4k[0xE5]:02X})')
+m.pal[1] = 0x30                                # una PPU que devuelve otro color (revisión E, clónicas: issue #32)
+m.ram[0x200:0x300] = bytes((i * 3) & 0xFF for i in range(256))
+m.oam_pag = 2                                  # la última DMA de la OAM fue de la página 2 ($4014)
+m.oam[:] = bytes(256)
+pulsar(m, 0x14)
+b = bloque_sd(m, 'EDFC/STATES/JUEGO.sst')
+comprobar(b[32 + 1] == 0x16, f'guardar: la paleta de la copia de la FPGA, no la leída de la PPU (${b[33]:02X})')
+comprobar(b[256:512] == bytes((i * 3) & 0xFF for i in range(256)),
+          'guardar: la OAM de la página de la DMA (la RAM), no la de $2004 (PPU anteriores a la G)')
+# los botones de la combinación siguen pulsados: antes de volver al juego se espera a soltarlos (hasta 120 fotogramas)
+m.pad = 0x18
+m.correr(400_000, lambda m: m.ss_os, nmi_cada=NMI_CADA)
+comprobar(m.ss_os, 'cargar con Arriba+Start: modo SS')
+n0 = len(m.latches)
+m.correr(4_000_000, lambda m: not m.ss_os, nmi_cada=NMI_CADA)
+lecturas = len(m.latches) - n0
+comprobar(not m.ss_os and lecturas >= 120 and m.pal[1] == 0x16,
+          f'con Arriba+Start pulsado, lee el mando hasta 2 s antes de volver (Cobra Command abría su menú: issue #32) '
+          f'({lecturas} lecturas) y vuelve con lo cargado')
+m.pad = 0
+fotogramas(m, 3)
+m.pad = 0x18
+m.correr(400_000, lambda m: m.ss_os, nmi_cada=NMI_CADA)
+m.pad = 0
+n0 = len(m.latches)
+m.correr(4_000_000, lambda m: not m.ss_os, nmi_cada=NMI_CADA)
+comprobar(not m.ss_os and len(m.latches) - n0 < 10, f'soltando, vuelve enseguida ({len(m.latches) - n0} lecturas)')
+
+# ================================================================== 8b. una NES que la prueba de la APU toma por Famicom
+# (la prueba se hace en el modo OS; en el juego el dato de $4016 no llega): el motor no ve un strobe a 0, no usa el espía y
+# el sondeo lee el mando en cada NMI. Es lo que pasó en la NES del usuario con la primera versión del motor 3.
+Maquina.FPGA_VE_MANDO = False
+m, _ = arrancar(img7)
+lanzar(m, 'JUEGO')
+m.correr(3000)
+fotogramas(m, 5)
+g0, k0 = m.ganchos, m.sondeos_cortos
+fotogramas(m, 10)
+comprobar(m.fpga.get(144) == 1 and m.ganchos - g0 == 10 and m.sondeos_cortos - k0 == 10,
+          f'NES tomada por Famicom: sin espía, gancho y sondeo corto en cada NMI ({m.ganchos - g0})')
+fotogramas(m, 3, 0x28)
+comprobar('SAVE STATES' in pantalla_ss(m), 'NES tomada por Famicom: Arriba+Select abre el menú')
+Maquina.FPGA_VE_MANDO = None
 
 # ================================================================== 9. N8 de NES: el dato de la APU no llega a la FPGA
 Maquina.NES_APU_CIEGA = True
 m, _ = arrancar(img7)
 lanzar(m, 'JUEGO')
-comprobar(ss_reg(m)[15] == 0, 'NES (sin el dato de la APU): SS_REG +15 = 0')
+comprobar(ss_reg(m)[15] == 0 and m.fpga.get(144) == 1, 'NES (sin el dato de la APU): SS_REG +15 = 0 y reg 144 = 1 (sin espía)')
 m.correr(3000)
+fotogramas(m, 5)
+g0, k0, c0 = m.ganchos, m.sondeos_cortos, m.ram[0x12]
+fotogramas(m, 20)
+comprobar(m.ganchos - g0 == 20 and m.sondeos_cortos - k0 == 20 and (m.ram[0x12] - c0) & 0xFF == 20,
+          f'NES: 20 fotogramas, 20 ganchos con el sondeo corto (4 lecturas: issue #34) y el NMI del juego 20 veces '
+          f'({m.ganchos - g0}, {m.sondeos_cortos - k0}, {(m.ram[0x12] - c0) & 0xFF})')
+g0 = m.ganchos
+fotogramas(m, 5, 0x18)
+comprobar(m.entradas >= 1, f'NES: Arriba+Start con el sondeo entero (8 lecturas) carga ({m.entradas})')
+m.correr(4_000_000, lambda m: m.ppu_ctrl & 0x80 and m.cpu.pc >= 0xC000 and not m.ss_os, nmi_cada=NMI_CADA)
 fotogramas(m, 5)
 m.m4k[0x1C0 + 0x15] = 0x77                     # lo que «vería» el espía en la NES: basura
 apu_escrito = []
+apu_4015 = []
 orig = m.wr
 def wr_vigilado(a_, v_):
-    if 0x4000 <= a_ <= 0x4017 and m.ss_os:
-        apu_escrito.append(a_)
+    if 0x4000 <= a_ <= 0x4017 and a_ not in (0x4015, 0x4016) and m.ss_os:
+        apu_escrito.append(a_)                 # ($4015 sí: se silencia al entrar y se reactivan los canales al salir; $4016 es el
+                                               # mando: el OS lo lee esperando a que se suelten los botones)
+    if a_ == 0x4015 and m.ss_os:
+        apu_4015.append(v_)
     orig(a_, v_)
 m.wr = wr_vigilado
 m.cpu.wr = wr_vigilado
@@ -358,6 +682,7 @@ pulsar(m, 0x14)
 c = m.ram[0x12]
 fotogramas(m, 10)
 pulsar(m, 0x18)
+comprobar(apu_4015 == [0, 0x0F, 0, 0x0F], f'NES: $4015 = 0 al entrar (sin la nota colgada) y $0F al salir ({apu_4015})')
 comprobar(m.ram[0x12] == c and not apu_escrito and bloque_sd(m)[11] == 0,
           f'NES: guardar y cargar sin escribir la APU (lo espiado no vale) ({m.ram[0x12]:02X} {c:02X} {apu_escrito[:4]} '
           f'{bloque_sd(m)[11]})')

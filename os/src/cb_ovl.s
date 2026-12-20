@@ -16,8 +16,8 @@
 ;     JMP ($FFFC): el vector también es una lectura de datos) pide el trozo del juego con la vuelta en $07E0.
 ;   - cb_pocket: el de la Pocket Games 150 in 1 (UNIF COOLBOY): lo mismo que unif_a_nes.py, en la SRAM.
 ;
-; Va en la ranura de las opciones (OVL_OPC, entrada 1: cabe; la del multijuego está llena): mj_trozo (mj_ovl.s), tras
-; copiar el trozo 0, llama a mj_cb (overlay.s), que carga esta ranura, llama a cb_parche y vuelve a cargar la del
+; Va en su ranura (OVL_CB, la 7, en EDFC/OSX.BIN desde la 1.3.0.59; antes en la de las opciones): mj_trozo (mj_ovl.s),
+; tras copiar el trozo 0, llama a mj_cb (overlay.s), que carga esta ranura, llama a cb_parche y vuelve a cargar la del
 ; multijuego. Corre con el banco 8 en $6000 y la SRAM PRG por la ventana $4800 (reg 128, unidades de 2 KiB): el trozo 0
 ; está desde 0x00000 y $C000-$FFFF del encendido son sus unidades $F8-$FF.
 
@@ -42,7 +42,10 @@ cb_modo: .res 1                 ; 0 = comparar, 1 = escribir
 cb_p:    .res 2                 ; cb_pocket: dónde se busca
 cb_x:    .res 1                 ; cb_cluster: el byte alto de X0/X1 ($50 con el submapper 1, $60 con el 0)
 
-        .segment "OPCOVL"
+        .segment "CBOVL"
+        ovl_cabecera OVL_CB
+        jmp     cb_parche               ; $7010
+        jmp     mjl_anotar              ; $7013: EDFC/MJLOG.TXT, el registro del 111.RBF
 
 ; Con el trozo 0 de un 268 ya en la SRAM: los dos lanzadores conocidos. Otro mapper o nada reconocido: sin cambios.
 cb_parche:
@@ -396,7 +399,7 @@ lg_k:   .res 2                  ; el sector libre (su número, para la cabecera)
 lg_ven: .res 7                  ; $5FF9-$5FFF
 lg_i:   .res 1
 
-        .segment "OPCOVL"
+        .segment "CBOVL"
 lg_rts: rts
 lg_no   = lg_rts                ; sin EDFC/MJLOG.TXT: nada
 mjl_anotar:

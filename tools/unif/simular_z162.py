@@ -64,7 +64,7 @@ os.environ['MTOOLS_SKIP_CHECK'] = '1'
 dest = f'{img}@@{8192 * 512}'
 subprocess.run(['mmd', '-i', dest, '::EDFC', '::EDFC/MAPS', '::EDFC/SAVE'], check=True)
 osdir = pathlib.Path(a.os).parent
-for n, datos in (('EDFC/OS.BIN', pathlib.Path(a.os).read_bytes()), ('EDFC/MAPS/255.RBF', b'RBF255' + bytes(2048)),
+for n, datos in (('EDFC/OS.BIN', pathlib.Path(a.os).read_bytes()), ('EDFC/OSX.BIN', (pathlib.Path(a.os).parent / 'OSX.BIN').read_bytes()), ('EDFC/MAPS/255.RBF', b'RBF255' + bytes(2048)),
                  ('EDFC/MAPROUT.BIN', (edfc / 'MAPROUT.BIN').read_bytes()), ('EDFC/LANG.BIN', (osdir / 'LANG.BIN').read_bytes()),
                  ('EDFC/MAPS/116.RBF', b'RBF116' + bytes(2048)), ('EDFC/NSFPLAY.BIN', (osdir / 'NSFPLAY.BIN').read_bytes()),
                  (NOMBRE, rom)):
@@ -160,7 +160,7 @@ class N8(Maquina, FS304):
     def juego(self):
         return self.mapper == 162 and self.hi == 0 and self.bios_off() and self.rbf116()
 
-    def al_os(self):
+    def al_os_mj(self):
         self.mapper = 0xFF
         self.hi = self.hi_pend = 0
         self.fpga[142] = self.fpga[143] = 0xFF
@@ -178,7 +178,7 @@ class N8(Maquina, FS304):
                     if self.vs == 3:
                         self.vs = 0
                         self.pend, self.vuelta = self.vuelta, 0
-                        self.al_os()
+                        self.al_os_mj()
                     else:
                         self.vs = 3
                     return v

@@ -166,3 +166,20 @@ lectura siguiente de la dirección + 1 (hasta cuatro), la CPU acaba en `JMP ($6C
 (tres `$6C`) o un relleno (cuatro), y en `$6C6C/$6C6D` la FPGA da `$8000` (el `reset` del OS, comprobado con un `.assert`)
 y pasa al modo OS. La vuelta al juego es la primera dirección, más 1 si hubo cuatro. Una lectura de datos de otro trozo
 recibe `$6C` y la parada se anula en el ciclo siguiente.
+
+## Los save states del autor y EDFC/OSX.BIN (1.3.0.59)
+
+Al traer el `main` del autor (save states, fase 3: overlays 4 y 5) las ranuras de `OS.BIN` ya no alcanzaban: el
+multijuego usaba la 5 y el arreglo del COOLBOY y el registro iban en la 1 (opciones), que con las opciones nuevas del
+autor se pasaba de 4 KiB. Crecer `OS.BIN` a 64 KiB no vale: la BIOS lo carga para que acabe en `0x1FFFF` y pisaría el
+banco 8 al encender (las opciones guardadas, `N8OP`).
+
+- **`EDFC/OSX.BIN`** (8 KiB, contiguo, sale de `make -C os` junto a `OS.BIN`): ranura `$80` = multijuego (`mj_ovl.s`),
+  ranura `$81` = COOLBOY y registro (`cb_ovl.s`: `cb_parche`, `mjl_anotar`). La BIOS no lo toca. `ovl_localizar` busca los
+  dos archivos al arrancar; `ovl_cargar` lee las ranuras con el bit 7 de `OSX.BIN`. El id de compilación es el CRC32 de
+  los dos archivos seguidos (`sellar_os.py`): un `OSX.BIN` de otra compilación, o que falte, da «SD read error: F2» solo al
+  usar el multijuego; lo demás funciona.
+- Las ranuras 0-5 quedan como en el `main` del autor: 4 y 5 son de los save states, la 1 son solo sus opciones.
+- La ROM del OS crece otros `$40` (`$5600`) y la zona de trabajo empieza en `$D600` (`$F00`): el orden alfabético pasa de
+  1952 a 1920 entradas por carpeta, y el residente de los save states (3758 bytes) cabe con 82 libres.
+- Libres en la ranura `$81`: unos 2,8 KiB (ahí irá la carga por niveles de Mega Man 7).

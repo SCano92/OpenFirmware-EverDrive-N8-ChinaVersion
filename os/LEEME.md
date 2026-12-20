@@ -21,7 +21,7 @@ CPU, en su propia imagen (`$8000-$FFFF`), en la PRG-RAM de las partidas y en la 
 make -C os
 ```
 
-Sale `os/build/OS.BIN`: 56 KiB (24 KiB de overlays y la imagen de 32 KiB, ver «Overlays bajo demanda»), primer byte
+Sale `os/build/OS.BIN`: 56 KiB (24 KiB de overlays y la imagen de 32 KiB, ver «Overlays bajo demanda»; desde la 1.3.0.59, también `os/build/OSX.BIN`, 8 KiB con las ranuras `$80` y `$81`, que va en `EDFC/` junto a `OS.BIN`: docs/multijuego.md), primer byte
 `SEI` y la página `$FC00` vacía. `sellar_os.py` escribe el id de compilación y `comprobar_os.py` comprueba estos
 requisitos y la estructura de overlays en cada compilación, y enseña los bytes libres de cada zona. También sale `os/build/LANG.BIN`, que va en `EDFC/` de la SD junto a `OS.BIN`
 (español y portugués; ver «Idiomas»).

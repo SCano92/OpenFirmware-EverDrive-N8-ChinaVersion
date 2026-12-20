@@ -1,6 +1,8 @@
 // tb_ss_motor.v — Motor de los save states (ss_motor.v) dentro de n8_top: gancho del NMI con el sondeo en la M4K,
 // aplazamiento si el juego está leyendo el mando, combinaciones (segundo fotograma, sin repetir), modo SS (mapa del OS,
 // CPLD en 11, regs 128-130, nametables lineales), espías de la PPU y de la APU y exportación de los mappers 2, 3 y 7.
+// Fase 2: versión 2, exportación del MMC1 y del MMC3 (16 bytes), el mapper no ve las escrituras del modo SS, la CHR lineal
+// y la vista de la fuente ($43F7 bit 0), volver al menú del OS ($43F7 bit 7) y las combinaciones elegibles ($43F9-$43FB).
 // Ejecutar: make -C hdl sim
 `timescale 1ns/1ps
 
@@ -81,10 +83,40 @@ module tb_ss_motor;
         end
     endtask
 
+    // El mando de la Famicom: el dato de una lectura de $4016 (la FPGA lo ve; en la NES no)
+    // (tb_bus.vh: ext_on = un dispositivo de la consola conduce el bus, no la FPGA)
+    reg [7:0] mando_d = 8'h40;
+    assign cpu_d = (ext_on && m2 && cpu_rw) ? mando_d : 8'hzz;
+    task juego_lee(input [7:0] pad);            // strobe y 8 lecturas con los botones de pad (A primero)
+        integer k;
+        begin
+            cpu_write(16'h4016, 8'h01); cpu_write(16'h4016, 8'h00);
+            ext_on = 1'b1;
+            for (k = 7; k >= 0; k = k - 1) begin mando_d = 8'h40 | pad[k]; cpu_read(16'h4016); end
+            ext_on = 1'b0;
+        end
+    endtask
+    // El sondeo corto de la NES (fase 3): 4 lecturas y la acción; si es $80, las otras 4 y la acción otra vez.
+    task sondeo_corto(input [7:0] pad);
+        integer k;
+        begin
+            cpu_write(16'h43F0, 8'h77);
+            cpu_write(16'h4016, 8'h01);
+            cpu_write(16'h4016, 8'h00);
+            for (k = 7; k >= 4; k = k - 1) begin cpu_read(16'h4016); cpu_write(16'h43F4, 8'h40 | pad[k]); end
+            leer(16'h43F8);
+            if (v == 8'h80) begin
+                for (k = 3; k >= 0; k = k - 1) begin cpu_read(16'h4016); cpu_write(16'h43F4, 8'h40 | pad[k]); end
+                leer(16'h43F8);
+            end
+        end
+    endtask
+
+    reg [7:0] r133 = 8'd0;                     // reg 133 al arrancar ($80 = CHR-RAM)
     task arrancar(input [7:0] mapper, input [7:0] cfg_v, input [7:0] ss);
         begin
             os_reg(8'd132, 8'd1);
-            os_reg(8'd133, 8'd0);
+            os_reg(8'd133, r133);
             os_reg(8'd134, cfg_v);
             os_reg(8'd136, 8'd0);
             os_reg(8'd144, ss);
@@ -107,7 +139,7 @@ module tb_ss_motor;
         leer_esperar(16'h4202, 8'h43, "OS: M4K $4202");
         leer_esperar(16'h43BF, 8'h5C, "OS: M4K $43BF");
         leer_esperar(16'h43E7, 8'hA5, "OS: firma del motor $43E7");
-        leer_esperar(16'h43E6, 8'h01, "OS: versión del motor");
+        leer_esperar(16'h43E6, 8'h03, "OS: versión del motor (3)");
         // en el modo OS no hay gancho
         cpu_read(16'hFFFA);
         check(last_cpu_d === 8'hzz, "OS: $FFFA sin gancho");
@@ -183,8 +215,23 @@ module tb_ss_motor;
         fotograma(8'h00);
         check(accion == 0, "12 lecturas: gancho");
         // un dato leído de $FFFA que no sigue con $FFFB no deja el gancho a medias
-        cpu_read(16'hFFFA); cpu_read(16'h8000);
-        check(dut.ss.est == 0, "$FFFA suelto: reposo");
+        cpu_read(16'hFFFA);
+        for (i = 0; i < 8; i = i + 1) cpu_read(16'h8000);
+        check(dut.ss.est == 0, "$FFFA suelto: reposo tras 8 lecturas");
+        cpu_read(16'hFFFA); cpu_write(16'h0100, 8'h00);
+        check(dut.ss.est == 0, "$FFFA y una escritura: reposo");
+        // la DMA del DMC en medio del vector: $FFFA repetido, la muestra ($C123), $FFFA otra vez, $FFFB repetido
+        cpu_write(16'h01FD, 8'h80); cpu_write(16'h01FC, 8'h12); cpu_write(16'h01FB, 8'h24);
+        cpu_read(16'hFFFA); check(last_cpu_d === 8'h00, "DMA: $FFFA");
+        cpu_read(16'hFFFA); check(last_cpu_d === 8'h00, "DMA: $FFFA repetido, otra vez el gancho");
+        cpu_read(16'hC123); check(last_cpu_d === 8'hzz, "DMA: la lectura de la muestra no es del motor");
+        cpu_read(16'hFFFA); check(last_cpu_d === 8'h00, "DMA: $FFFA tras la DMA");
+        cpu_read(16'hFFFB); check(last_cpu_d === 8'h42, "DMA: $FFFB");
+        cpu_read(16'hFFFB); check(last_cpu_d === 8'h42, "DMA: $FFFB repetido");
+        leer_esperar(16'h4200, 8'h8D, "DMA: el sondeo se sirve");
+        check(dut.ss.est == 2, "DMA: sondeo");
+        sondeo(8'h00);
+        salida;
 
         // ================================================= espías de la PPU y de la APU
         cpu_write(16'h2000, 8'h91);
@@ -288,9 +335,219 @@ module tb_ss_motor;
         leer_esperar(16'h43E8, 8'h33, "CNROM: el byte escrito");
         salida;
         back_to_menu;
-        arrancar(8'd1, 8'h01, 8'h01);          // MMC1: sin exportación en la fase 1
+        // ================================================= fase 2: MMC1 (CHR-RAM), exportación, modo SS sin escrituras
+        r133 = 8'h80;
+        arrancar(8'd1, 8'h01, 8'h01);
+        // control = $12 (CHR de 4 KiB, PRG modo 0, vertical), CHR 0 = 3, CHR 1 = 5, PRG = 7; luego dos bits a medias (1, 1)
+        cpu_write(16'h8000, 8'h80); cpu_read(16'h0000);
+        for (i = 0; i < 5; i = i + 1) begin cpu_write(16'h8000, (8'h12 >> i) & 1); cpu_read(16'h0000); end
+        for (i = 0; i < 5; i = i + 1) begin cpu_write(16'hA000, (8'h03 >> i) & 1); cpu_read(16'h0000); end
+        for (i = 0; i < 5; i = i + 1) begin cpu_write(16'hC000, (8'h05 >> i) & 1); cpu_read(16'h0000); end
+        for (i = 0; i < 5; i = i + 1) begin cpu_write(16'hE000, (8'h07 >> i) & 1); cpu_read(16'h0000); end
+        cpu_write(16'h8000, 8'h01); cpu_read(16'h0000);
+        cpu_write(16'h8000, 8'h01); cpu_read(16'h0000);
+        expect_chr(14'h0400, 19'h01400, "MMC1: CHR-RAM $0000 = página 1 (CHR 0 = 3)");
+        fotograma(8'h14); fotograma(8'h14);
+        check(accion == 1, "MMC1: guardar");
+        leer_esperar(16'h43E8, 8'h12, "MMC1: control");
+        leer_esperar(16'h43E9, 8'h03, "MMC1: CHR 0");
+        leer_esperar(16'h43EA, 8'h05, "MMC1: CHR 1");
+        leer_esperar(16'h43EB, 8'h07, "MMC1: PRG");
+        leer_esperar(16'h43EC, 8'h18, "MMC1: serie a medias");
+        leer_esperar(16'h43ED, 8'h02, "MMC1: dos bits en el serie");
+        cpu_write(16'h43F5, 8'h01);
+        check(dut.ss_os == 1, "MMC1: modo SS");
+        cpu_write(16'hD580, 8'h80); cpu_read(16'h0000);
+        cpu_write(16'hE000, 8'h01); cpu_read(16'h0000);
+        leer_esperar(16'h43EC, 8'h18, "MMC1: el modo SS no toca el serie");
+        leer_esperar(16'h43EB, 8'h07, "MMC1: ni los registros");
+        expect_chr(14'h0400, 19'h00400, "modo SS: CHR lineal $0400");
+        expect_chr(14'h1C00, 19'h01C00, "modo SS: CHR lineal $1C00");
+        check(dut.s_chr_wr == 1'b0, "modo SS: sin escribir la CHR al leer");
+        cpu_write(16'h43F7, 8'h01);
+        check(dut.ss_vista == 1, "vista de la fuente");
+        expect_chr(14'h0400, 19'h7F400, "vista: $0400 = banco 127");
+        expect_chr(14'h1400, 19'h7F400, "vista: $1400 = banco 127");
+        expect_a10(14'h2400, 1'b1, "vista: nametables lineales");
+        cpu_write(16'h43F7, 8'h00);
+        expect_chr(14'h0400, 19'h00400, "sin la vista: CHR lineal");
+        cpu_write(16'h43F7, 8'h01);
+        cpu_write(16'h43F6, 8'h00);
+        check(dut.ss_os == 0 && dut.ss_vista == 0, "salir del modo SS apaga la vista");
+        expect_chr(14'h0400, 19'h01400, "fuera del modo SS: la CHR del mapper");
+        salida;
         nmi_vector; sondeo(8'h00);
-        leer_esperar(16'h43E8, 8'h00, "MMC1: sin exportación");
+        leer_esperar(16'h43EC, 8'h18, "MMC1: el serie sigue igual tras salir");
+        salida;
+        back_to_menu;
+        r133 = 8'h00;
+
+        // ================================================= fase 2: MMC3 (16 bytes) y volver al menú del OS
+        arrancar(8'd4, 8'h01, 8'h01);
+        for (i = 0; i < 8; i = i + 1) begin
+            cpu_write(16'h8000, 8'h40 | i); cpu_write(16'h8001, 8'h10 + i);
+        end
+        cpu_write(16'h8000, 8'hC6);
+        cpu_write(16'hA000, 8'h01);
+        cpu_write(16'hA001, 8'h80);
+        cpu_write(16'hC000, 8'h37);
+        cpu_write(16'hC001, 8'h00);
+        cpu_write(16'hE001, 8'h00);
+        fotograma(8'h18); fotograma(8'h18);
+        check(accion == 2, "MMC3: cargar");
+        leer_esperar(16'h43E8, 8'h10, "MMC3: R0");
+        leer_esperar(16'h43ED, 8'h15, "MMC3: R5");
+        leer_esperar(16'h43EE, 8'h16, "MMC3: R6");
+        leer_esperar(16'h43EF, 8'h17, "MMC3: R7");
+        leer_esperar(16'h43D8, 8'hC6, "MMC3: $8000");
+        leer_esperar(16'h43D9, 8'h01, "MMC3: $A000");
+        leer_esperar(16'h43DA, 8'h80, "MMC3: $A001");
+        leer_esperar(16'h43DB, 8'h37, "MMC3: latch");
+        leer_esperar(16'h43DC, 8'h01, "MMC3: IRQ activa");
+        cpu_write(16'h43F5, 8'h01);
+        check(dut.ss_os == 1 && dut.m004.pausa == 1, "MMC3: modo SS, contador en pausa");
+        cpu_write(16'hC000, 8'h99);
+        cpu_write(16'hE000, 8'h00);
+        leer_esperar(16'h43DB, 8'h37, "MMC3: el modo SS no toca el latch");
+        leer_esperar(16'h43DC, 8'h01, "MMC3: ni la IRQ");
+        cpu_write(16'h43F7, 8'h80);            // al menú del OS
+        cpu_read(16'h0000); cpu_read(16'h0000);
+        check(dut.os_mode == 1 && dut.ss_os == 0 && dut.ss_cfg == 0, "al menú del OS: modo OS, gancho apagado");
+        check({mode1, mode0} == 2'b11, "al menú del OS: CPLD en 11");
+        cpu_read(16'h8123);
+        check(last_ram_ce && last_prg_addr == 19'h18123, "al menú del OS: $8000 = imagen del OS");
+
+        // ================================================= fase 2: combinaciones elegibles
+        cpu_write(16'h43F9, 8'h60);            // Select+B guarda
+        cpu_write(16'h43FA, 8'h12);            // Izquierda+Start carga
+        cpu_write(16'h43FB, 8'h21);            // Derecha+Select abre el menú
+        arrancar(8'd0, 8'h01, 8'h01);
+        fotograma(8'h14); fotograma(8'h14); check(accion == 0, "combinaciones: la de fábrica ya no guarda");
+        fotograma(8'h60); fotograma(8'h60); check(accion == 1, "combinaciones: Select+B guarda");
+        salida;
+        fotograma(8'h12); fotograma(8'h12); check(accion == 2, "combinaciones: Izquierda+Start carga");
+        salida;
+        fotograma(8'h21); fotograma(8'h21); check(accion == 3, "combinaciones: Derecha+Select, menú");
+        salida;
+        back_to_menu;
+        arrancar(8'd0, 8'h01, 8'h01);
+        fotograma(8'h00); fotograma(8'h60); fotograma(8'h60);
+        check(accion == 1, "combinaciones: siguen tras volver al menú");
+        salida;
+        back_to_menu;
+
+        // ================================================= fase 3 (versión 3): issues #32 y #34
+        arrancar(8'd0, 8'h01, 8'h01);
+        // Metroid: strobe y 8 de $4016, strobe y 8 de $4017 (sin $4016): la lectura acabó, hay gancho
+        juego_mando(8);
+        cpu_write(16'h4016, 8'h01); cpu_write(16'h4016, 8'h00);
+        for (i = 0; i < 8; i = i + 1) cpu_read(16'h4017);
+        fotograma(8'h00);
+        check(accion == 0 && dut.ss.est == 0, "Metroid: strobe y 8 de $4017: gancho");
+        // a mitad de $4016 aunque $4017 acabó: sin gancho
+        cpu_write(16'h4016, 8'h01); cpu_write(16'h4016, 8'h00);
+        for (i = 0; i < 8; i = i + 1) cpu_read(16'h4017);
+        for (i = 0; i < 3; i = i + 1) cpu_read(16'h4016);
+        nmi_vector;
+        check(vec_lo === 8'hzz, "8 de $4017 y 3 de $4016: sin gancho");
+        for (i = 0; i < 5; i = i + 1) cpu_read(16'h4016);
+        // Battletoads: un strobe suelto y ninguna lectura: un NMI sin gancho, el siguiente con gancho
+        cpu_write(16'h4016, 8'h00);
+        nmi_vector;
+        check(vec_lo === 8'hzz, "strobe suelto: ese NMI sin gancho");
+        fotograma(8'h00);
+        check(accion == 0, "strobe suelto: el NMI siguiente con gancho");
+        // NES: sondeo corto. Sin Select ni Start, la acción tras 4 lecturas es 0 (y el mando vale 0)
+        nmi_vector; sondeo_corto(8'h00);
+        check(v == 8'h00 && dut.ss.nb == 3'd4, "sondeo corto: sin Select ni Start, 0 tras 4 lecturas");
+        salida;
+        nmi_vector; sondeo_corto(8'h60);
+        check(v == 8'h00, "sondeo corto: Select+B, 8 lecturas (primer fotograma)");
+        salida;
+        nmi_vector; sondeo_corto(8'h60);
+        check(v == 8'h01, "sondeo corto: Select+B el segundo fotograma: guardar");
+        salida;
+        nmi_vector; sondeo_corto(8'h60); salida;
+        nmi_vector; sondeo_corto(8'h00); salida;                 // un fotograma suelto sin botones corta la racha
+        nmi_vector; sondeo_corto(8'h60);
+        check(v == 8'h00, "sondeo corto: tras un fotograma sin botones, Select+B vuelve a necesitar dos");
+        salida;
+        nmi_vector; sondeo_corto(8'h60);
+        check(v == 8'h01, "sondeo corto: y el segundo dispara");
+        salida;
+        // copia de la paleta: $2006 = $3F01 y tres escrituras; $3F10 va a $3F00; con el incremento de 32, otra cosa
+        cpu_write(16'h2000, 8'h00);
+        cpu_write(16'h2006, 8'h3F); cpu_write(16'h2006, 8'h01);
+        cpu_write(16'h2007, 8'h16); cpu_write(16'h2007, 8'h27); cpu_write(16'h2007, 8'h38);
+        cpu_write(16'h2006, 8'h3F); cpu_write(16'h2006, 8'h10);
+        cpu_write(16'h2007, 8'h0F); cpu_write(16'h2007, 8'h21);
+        cpu_write(16'h2006, 8'h3F); cpu_write(16'h2006, 8'h1E);
+        cpu_read(16'h2007);                                      // una lectura también avanza v
+        cpu_write(16'h2007, 8'h2A);
+        cpu_write(16'h2006, 8'h20); cpu_write(16'h2006, 8'h00);
+        cpu_write(16'h2007, 8'h55);                              // nametable: no es paleta
+        nmi_vector; sondeo(8'h00);
+        leer_esperar(16'h42E1, 8'h16, "paleta: $3F01");
+        leer_esperar(16'h42E2, 8'h27, "paleta: $3F02");
+        leer_esperar(16'h42E3, 8'h38, "paleta: $3F03");
+        leer_esperar(16'h42E0, 8'h0F, "paleta: $3F10 escrita en $3F00");
+        leer_esperar(16'h42F1, 8'h21, "paleta: $3F11");
+        leer_esperar(16'h42FF, 8'h2A, "paleta: $3F1F tras una lectura de $2007");
+        salida;
+        // DMA de la OAM: $4014 y las lecturas de la página 2 (con las escrituras en $2004 en medio)
+        nmi_vector; sondeo(8'h00);
+        leer_esperar(16'h43FD, 8'h00, "OAM: sin DMA, no vista");
+        salida;
+        cpu_write(16'h4014, 8'h02);
+        cpu_read(16'h8123);                                      // (el ciclo de espera)
+        for (i = 0; i < 4; i = i + 1) begin cpu_read(16'h0200 + i); cpu_write(16'h2004, 8'h00); end
+        nmi_vector; sondeo(8'h00);
+        leer_esperar(16'h43FC, 8'h02, "OAM: la página 2");
+        leer_esperar(16'h43FD, 8'h80, "OAM: vista");
+        salida;
+        back_to_menu;
+        // reg 144 = 3 en una NES (el OS la tomó por Famicom): el resto del bus en $4016, siempre igual ($40, bit 0 a 0, como en
+        // la consola): sin espía, sondeo de siempre, gancho en cada NMI
+        arrancar(8'd0, 8'h01, 8'h03);
+        for (i = 0; i < 6; i = i + 1) begin cpu_write(16'h4016, 8'h40); cpu_write(16'h4016, 8'h40); end
+        for (i = 0; i < 8; i = i + 1) cpu_read(16'h4016);
+        nmi_vector;
+        check(vec_lo === 8'h00 && dut.ss.espia == 1'b0, "reg 144 = 3 sin strobe a 0: gancho en cada NMI, sin espía");
+        leer_esperar(16'h43FE, 8'h40, "sin espía: $43FE bit 6 (el sondeo lee el mando)");
+        sondeo(8'h00);
+        salida;
+        // modo espía (Famicom): tras ver botones en las lecturas del juego (cuatro); sin acción no hay gancho; con la
+        // combinación leída dos veces, sí
+        juego_lee(8'h00); juego_lee(8'h00);
+        check(dut.ss.espia == 1'b0, "espía: aún no (sin botones)");
+        juego_lee(8'h80); juego_lee(8'h80);
+        check(dut.ss.espia == 1'b0, "espía: aún no (dos botones)");
+        juego_lee(8'h80); juego_lee(8'h80);
+        check(dut.ss.espia == 1'b0, "espía: aún no (con un botón pulsado)");
+        juego_lee(8'h00);
+        check(dut.ss.espia == 1'b1, "espía: tras ver botones, con el mando suelto");
+        nmi_vector;
+        check(vec_lo === 8'hzz, "espía: sin acción, sin gancho");
+        juego_lee(8'h60);
+        nmi_vector;
+        check(vec_lo === 8'hzz, "espía: Select+B una vez, sin gancho");
+        juego_lee(8'h60);
+        nmi_vector;
+        check(vec_lo === 8'h00 && v === 8'h42, "espía: la segunda vez, gancho");
+        leer_esperar(16'h43FE, 8'h00, "espía: $43FE sin el bit 6");
+        leer(16'h43F8);
+        check(v == 8'h01, "espía: la acción es guardar");
+        cpu_write(16'h43F5, 8'h01);
+        cpu_write(16'h43F6, 8'h00);
+        salida;
+        juego_lee(8'h60);
+        nmi_vector;
+        check(vec_lo === 8'hzz, "espía: mantenerla no repite (y la acción se borró al salir)");
+        juego_lee(8'h00); juego_lee(8'h12); juego_lee(8'h12);
+        nmi_vector;
+        check(vec_lo === 8'h00, "espía: Izquierda+Start, gancho");
+        leer(16'h43F8);
+        check(v == 8'h02, "espía: cargar");
         salida;
         back_to_menu;
 
