@@ -48,7 +48,8 @@
         .export mjo_inicial, mjo_recargar, mjo_validar
         .export mj_ok, mj_mapper, mj_n20
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
-        .import l_grande, l_trainer, l_cfg, mj_cb
+        .import l_grande, l_trainer, l_cfg, mj_cb, mj_cbf
+        .export mj_ven, c5_g
         .import pt_buscar, crear, pt_carp, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
         .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
         .importzp clus, sd_lba, pp
@@ -1543,13 +1544,9 @@ c5_gleer:
         sta     sector+256,x
         inx
         bne     :-
-@g:     ldx     mj_ven                  ; c5_g = el grupo de la página que falta ($FF = ninguno)
-        lda     sector+144,x
-        and     #$7F
-        bne     :+
-        lda     #$FF
-:       sta     c5_g
-        rts
+@g:     lda     #1                      ; c5_g = el grupo de la página que falta ($FF = ninguno) o, con un perfil por
+        sta     mj_cbf                  ; niveles, el del nivel (y aprende la página): c5_nivel (cb_ovl.s, ranura $81)
+        jmp     mj_cb
 
 ; Lee el sector sd_lba y mira si es un perfil de esta ROM (firma y tamaños). Acarreo = 0 si lo es.
 pf_ok:  jsr     leer_sector

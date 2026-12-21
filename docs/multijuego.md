@@ -183,3 +183,23 @@ banco 8 al encender (las opciones guardadas, `N8OP`).
 - La ROM del OS crece otros `$40` (`$5600`) y la zona de trabajo empieza en `$D600` (`$F00`): el orden alfabético pasa de
   1952 a 1920 entradas por carpeta, y el residente de los save states (3758 bytes) cabe con 82 libres.
 - Libres en la ranura `$81`: unos 2,8 KiB (ahí irá la carga por niveles de Mega Man 7).
+
+## La caché del MMC5 por niveles (1.3.0.60, «tipo CD»)
+
+Con los grupos de la 1.3.0.45 cada página que faltaba traía las de su grupo, pero en Mega Man 7 las páginas de un nivel
+se pedían a lo largo de todo el nivel y las paradas caían en mitad del juego (el agua de Burst Man). Ahora el perfil puede
+ir **por niveles**:
+
+- `+8` = `'N'`, `+9/+10` = la dirección de una variable de la RAM del juego que dice el nivel (Mega Man 7: `$00CC`; 0-8 =
+  la casilla del menú de jefes, la misma que el nivel elegido).
+- En cada página que falta, `c5_nivel` (`cb_ovl.s`, ranura `$81`; la llama `c5_gleer` por `mj_cb` con `mj_cbf = 1`) lee
+  esa variable de la RAM guardada (banco 9) y el grupo pasa a ser `valor + 1`: `c5_grupo` carga en la misma parada todas
+  las páginas del nivel y el reloj no las saca. Es una parada larga al entrar en el nivel (como la carga de un CD) en vez
+  de muchas cortas dentro.
+- **Aprende**: la página que faltaba, si no tenía grupo, pasa al del nivel (hasta 40 por lado); si era de otro nivel, pasa
+  a fija (hasta 24 por lado). `c5_falta` graba el perfil en cada parada, así que la vez siguiente ya entra en la carga.
+  Un nivel sin medir para la primera vez como antes y luego no.
+- `tools/multijuego/niveles_a_sc5.py` hace el perfil a partir de mediciones de EmuDrive (una o más por nivel): lo de un
+  solo nivel, a su grupo; lo compartido, fijo (las 40 PRG y 16 CHR más usadas). Con `--modelo` cuenta las paradas.
+  Mega Man 7 con las mediciones de Burst, Cloud, Shade, Slash y Turbo: de 211 paradas a 19 en una partida seguida por
+  los cinco niveles (modelo por fotogramas).

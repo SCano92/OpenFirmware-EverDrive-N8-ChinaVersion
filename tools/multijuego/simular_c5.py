@@ -43,7 +43,7 @@ p.add_argument('--cuadros', type=int, default=2400)
 p.add_argument('--cuadros2', type=int, default=900, help='cuadros de la segunda vez (con el perfil)')
 p.add_argument('--perfil', help='un perfil inicial (.sc5) en EDFC/CACHE antes de la primera vez')
 p.add_argument('--nombre', default='Super Mario Bros. - Crossover Unl.nes', help='nombre de la ROM en la tarjeta')
-p.add_argument('--guion', choices=('smbc', 'mk4'), default='smbc')
+p.add_argument('--guion', choices=('smbc', 'mk4', 'mm7'), default='smbc')
 a = p.parse_args()
 t = pathlib.Path(a.trabajo)
 t.mkdir(parents=True, exist_ok=True)
@@ -85,6 +85,17 @@ if a.guion == 'mk4':
             g += [(f, b), (f + 6, 0)]
         return g
     GUION, GUION2 = guion_mk4(1, 3000), guion_mk4(2, 3000)
+if a.guion == 'mm7':                                    # Mega Man 7: Start, Start, abajo (Burst Man), Start y a la derecha
+    def guion_mm7(abajo, n):
+        g = [(300, 0x10), (306, 0), (500, 0x10), (506, 0)]
+        for k in range(abajo):
+            g += [(700 + 30 * k, 0x04), (706 + 30 * k, 0)]
+        g += [(800, 0x10), (806, 0)]
+        for k in range(n):
+            f = 1500 + 20 * k
+            g += [(f, 0x01 | (0x80 if k % 3 == 0 else 0) | (0x40 if k % 2 else 0)), (f + 15, 0x01)]
+        return g
+    GUION, GUION2 = guion_mm7(1, 400), guion_mm7(1, 200)
 PERFIL0 = None
 
 edfc = t / 'edfc'
@@ -105,6 +116,7 @@ if a.perfil:
     subprocess.run(['mcopy', '-i', dest, a.perfil, '::EDFC/CACHE/' + NOMBRE.rsplit('.', 1)[0] + '.sc5'], check=True)
     PERFIL0 = pathlib.Path(a.perfil).read_bytes()
 GRUPO = {i: PERFIL0[144 + i] for i in range(256) if PERFIL0[144 + i]} if PERFIL0 and len(PERFIL0) >= 400 else {}
+NIVELES = PERFIL0[9] | PERFIL0[10] << 8 if PERFIL0 and PERFIL0[8] == ord('N') else None   # niveles_a_sc5.py
 osdir = pathlib.Path(a.os).parent
 for n, datos in (('EDFC/OS.BIN', pathlib.Path(a.os).read_bytes()), ('EDFC/OSX.BIN', (pathlib.Path(a.os).parent / 'OSX.BIN').read_bytes()), ('EDFC/MAPS/255.RBF', b'RBF255' + bytes(2048)),
                  ('EDFC/MAPROUT.BIN', (edfc / 'MAPROUT.BIN').read_bytes()), ('EDFC/LANG.BIN', (osdir / 'LANG.BIN').read_bytes()),
@@ -561,7 +573,7 @@ def huecos():
     return pr, ch
 
 
-GR = {'paradas': 0, 'cargadas': 0, 'mal': [], 'fijas_fuera': [], 'fijas': set()}
+GR = {'paradas': 0, 'cargadas': 0, 'mal': [], 'fijas_fuera': [], 'fijas': set(), 'niveles': set()}
 
 
 def grupos_bien(pg):
@@ -570,6 +582,10 @@ def grupos_bien(pg):
     esta = set(x for x in pr if x is not None) | set(0x80 | x for x in ch if x is not None)
     GR['paradas'] += 1
     gid = GRUPO.get(pg, 0) & 0x7F
+    if NIVELES:                                          # 1.3.0.60, perfil por niveles: el grupo es el del nivel
+        v = m.ram[NIVELES]
+        gid = v + 1 if v < 0x7E else 0
+        GR['niveles'].add(v)
     if gid:
         falta = [q for q, v in GRUPO.items() if v & 0x7F == gid and q not in esta]
         if falta:
@@ -624,6 +640,8 @@ def jugar(cuadros, guion):
                 mal = 1
                 break
             HIST.append((m.cpu.pc, d.cpu.pc))
+            if len(HIST) > 4096:
+                del HIST[:2048]
             m.irq_linea(k)
             d.irq_linea(k)
         if mal or m.cpu.ilegal or d.cpu.ilegal:
@@ -709,7 +727,14 @@ if sc5:
     esperado = [x if x is not None else 0xFF for x in pr1] + [0x80 | x if x is not None else 0xFF for x in ch1]
     comprobar(pf[:4] == b'N8C5' and pf[4] == PRG16 and pf[5] == CHR8 and list(pf[16:144]) == esperado,
               f'el perfil: firma, tamaños y la página de cada hueco de la caché de ahora ({len(pf)} bytes)')
-    if PERFIL0:
+    if PERFIL0 and NIVELES:
+        cambios = [(i, PERFIL0[144 + i], pf[144 + i]) for i in range(256) if pf[144 + i] != PERFIL0[144 + i]]
+        aprendidas = [(i, x, y) for i, x, y in cambios if (x == 0 and y & 0x7F == y and y - 1 in GR['niveles'])
+                      or (x and not x & 0x80 and y == x | 0x80)]
+        comprobar(pf[8:11] == PERFIL0[8:11] and pf[400:512] == PERFIL0[400:512] and cambios == aprendidas,
+                  f'el perfil por niveles: la clave se queda y solo cambian las páginas aprendidas '
+                  f'({len(aprendidas)}: {[(hex(i), y) for i, _, y in aprendidas[:8]]}; niveles vistos {sorted(GR["niveles"])})')
+    elif PERFIL0:
         comprobar(pf[144:512] == PERFIL0[144:512], 'el perfil reescrito conserva los grupos (+144)')
 comprobar(pathlib.Path(a.rom).read_bytes() == rom, 'la ROM de la tarjeta no cambia')
 

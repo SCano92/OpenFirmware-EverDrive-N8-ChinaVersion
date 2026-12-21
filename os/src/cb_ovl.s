@@ -24,8 +24,8 @@
         .setcpu "6502"
         .include "os.inc"
 
-        .export cb_parche
-        .import mj_mapper, mj_n20
+        .export cb_parche, mj_cbf
+        .import mj_mapper, mj_n20, mj_ven, c5_g, sector
 
 REG_PRG = 128
 VENTANA = $4800
@@ -41,11 +41,20 @@ cb_n:    .res 1
 cb_modo: .res 1                 ; 0 = comparar, 1 = escribir
 cb_p:    .res 2                 ; cb_pocket: dónde se busca
 cb_x:    .res 1                 ; cb_cluster: el byte alto de X0/X1 ($50 con el submapper 1, $60 con el 0)
+mj_cbf:  .res 1                 ; lo que hace la entrada $7010 (mj_cb): 0 = cb_parche, 1 = c5_nivel (y vuelve a 0)
+cn_k:    .res 1                 ; c5_nivel: cuántas hay
 
         .segment "CBOVL"
         ovl_cabecera OVL_CB
-        jmp     cb_parche               ; $7010
+        jmp     cb_entrada              ; $7010: mj_cb (según mj_cbf)
         jmp     mjl_anotar              ; $7013: EDFC/MJLOG.TXT, el registro del 111.RBF
+
+cb_entrada:
+        lda     mj_cbf
+        beq     cb_parche
+        lda     #0
+        sta     mj_cbf
+        jmp     c5_nivel
 
 ; Con el trozo 0 de un 268 ya en la SRAM: los dos lanzadores conocidos. Otro mapper o nada reconocido: sin cambios.
 cb_parche:
@@ -558,3 +567,100 @@ t_pet:   .byte  "PETICION", 0
 t_ped:   .byte  " pedido=", 0
 t_car:   .byte  " cargado=", 0
 t_pc:    .byte  " pc=", 0
+
+; ---------------------------------------------------------------------------------------------------- 117: por niveles
+; (1.3.0.60) Desde c5_gleer (mj_ovl.s, en cada página que falta del MMC5 grande, con `sector` = el perfil) por mj_cb con
+; mj_cbf = 1: c5_g = el grupo de la página que falta (como hasta ahora: +144 del perfil, $FF = ninguno).
+; Perfil por niveles (+8 = 'N'): +9/+10 = la dirección de una variable de la RAM del juego (el nivel; Mega Man 7: $00CC).
+; El grupo es entonces su valor + 1 (c5_grupo carga en esta parada todas las páginas de ese nivel y el reloj no las saca:
+; una parada larga al empezar un nivel, como la carga de un CD, en vez de muchas cortas dentro), y la página que faltaba
+; se aprende: sin grupo, pasa al del nivel (si tiene menos de CN_MAX de su lado, PRG o CHR); de otro nivel, pasa a fija
+; (si hay menos de CN_FIJAS fijas de su lado). c5_falta graba luego el perfil (c5_perfil_grabar): la próxima vez se carga
+; al entrar en el nivel.
+CN_MAX   = 40
+CN_FIJAS = 24
+T_RUT    = $D600                ; (mj_ovl.s) zona de trabajo: aquí, la lectura de la RAM guardada
+REG_RAM_BANCO = 129
+c5_nivel:
+        ldx     mj_ven
+        lda     sector+144,x
+        and     #$7F
+        bne     :+
+        lda     #$FF
+:       sta     c5_g
+        lda     sector+8
+        cmp     #'N'
+        bne     @r
+        ldx     #(CN_LEN - 1)           ; la lectura, a T_RUT (cambia el banco de $6000-$7FFF: aquí no puede correr)
+:       lda     cn_leer,x
+        sta     T_RUT,x
+        dex
+        bpl     :-
+        lda     sector+10
+        and     #7
+        ora     #$60
+        sta     T_RUT + CN_HI
+        ldx     sector+9
+        jsr     T_RUT
+        cmp     #$7E
+        bcs     @r                      ; (grupos 1-126)
+        adc     #1
+        sta     c5_g
+        ; ---- aprender la página que faltaba
+        ldx     mj_ven
+        lda     sector+144,x
+        bmi     @r                      ; fija
+        and     #$7F
+        beq     @nueva
+        cmp     c5_g
+        beq     @r
+        jsr     cn_contar               ; de otro nivel: fija, si caben
+        lda     cn_k
+        cmp     #CN_FIJAS
+        bcs     @r
+        ldx     mj_ven
+        lda     sector+144,x
+        ora     #$80
+        sta     sector+144,x
+@r:     rts
+@nueva: jsr     cn_contar
+        cpy     #CN_MAX
+        bcs     @r
+        lda     c5_g
+        ldx     mj_ven
+        sta     sector+144,x
+        rts
+
+; De la mitad de mj_ven (PRG 0-127, CHR 128-255): Y = las páginas del grupo c5_g, cn_k = las fijas.
+cn_contar:
+        lda     mj_ven
+        and     #$80
+        tax
+        ldy     #0
+        sty     cn_k
+@l:     lda     sector+144,x
+        bpl     :+
+        inc     cn_k
+:       and     #$7F
+        cmp     c5_g
+        bne     :+
+        iny
+:       inx
+        txa
+        and     #$7F
+        bne     @l
+        rts
+
+cn_leer:                                ; (en T_RUT) A = el byte X de la RAM del juego guardada (banco 9, $6000 + dirección)
+        lda     #REG_RAM_BANCO
+        sta     REG_SEL
+        lda     #9
+        sta     REG_DAT
+cn_lda: lda     $6000,x
+        ldy     #8                      ; el banco del OS
+        sty     REG_DAT
+        ldy     #0
+        sty     REG_SEL
+        rts
+CN_LEN = * - cn_leer
+CN_HI  = cn_lda + 2 - cn_leer
