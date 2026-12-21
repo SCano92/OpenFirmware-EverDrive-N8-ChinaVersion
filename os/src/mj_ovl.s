@@ -1829,6 +1829,9 @@ c5_meter:
         bne     @libre
 @otro:  dec     c5_vueltas
         bne     @busca
+        lda     c5_pide                 ; (1.3.0.61) sin hueco libre: solo la página que faltaba saca una que se usa; las
+        cmp     mj_ven                  ; demás (las de un grupo o un nivel) se quedan sin cargar, para no echar la que
+        bne     @nada                   ; faltaba ni una fija (y que el juego no vuelva a parar sin fin)
 @libre: ldx     c5_rx                   ; su bit de uso, ya en la copia: lo siguiente de esta parada no lo saca
         lda     c5_ref,x
         ora     c5_bit
@@ -1855,7 +1858,7 @@ c5_meter:
         lda     c5_pide
         ldx     c5_i
         sta     c5_pag,x
-        clc
+@nada:  clc
 @fin:   rts
 
 ; El 176 con el arreglo del 160-in-1: en la primera parada desde la rutina del lanzador (su copia en $E613-$E633, cuando

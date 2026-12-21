@@ -184,7 +184,7 @@ banco 8 al encender (las opciones guardadas, `N8OP`).
   1952 a 1920 entradas por carpeta, y el residente de los save states (3758 bytes) cabe con 82 libres.
 - Libres en la ranura `$81`: unos 2,8 KiB (ahí irá la carga por niveles de Mega Man 7).
 
-## La caché del MMC5 por niveles (1.3.0.60, «tipo CD»)
+## La caché del MMC5 por niveles (1.3.0.60-61, «tipo CD»)
 
 Con los grupos de la 1.3.0.45 cada página que faltaba traía las de su grupo, pero en Mega Man 7 las páginas de un nivel
 se pedían a lo largo de todo el nivel y las paradas caían en mitad del juego (el agua de Burst Man). Ahora el perfil puede
@@ -203,3 +203,9 @@ ir **por niveles**:
   solo nivel, a su grupo; lo compartido, fijo (las 40 PRG y 16 CHR más usadas). Con `--modelo` cuenta las paradas.
   Mega Man 7 con las mediciones de Burst, Cloud, Shade, Slash y Turbo: de 211 paradas a 19 en una partida seguida por
   los cinco niveles (modelo por fotogramas).
+- **1.3.0.61** (en la consola, la 1.3.0.60 se quedaba parada con el fondo roto en Burst Man): con 40 páginas de PRG fijas
+  y las de un nivel, cargar el grupo dejaba el reloj sin huecos y acababa sacando una página en uso (la que faltaba o una
+  fija), y el juego volvía a parar sin fin. Ahora (c5_meter) las páginas de un grupo o nivel se quedan sin cargar si no
+  hay hueco libre (solo la que faltaba puede sacar una en uso); las fijas y las de un nivel no pasan de 40 por lado
+  (CN_TOPE: ni al aprender ni en el perfil; un perfil que pasa no usa los niveles), y niveles_a_sc5.py deja 16 de PRG
+  fijas (las de antes primero, las que se leen desde la WRAM).

@@ -574,11 +574,12 @@ t_pc:    .byte  " pc=", 0
 ; Perfil por niveles (+8 = 'N'): +9/+10 = la dirección de una variable de la RAM del juego (el nivel; Mega Man 7: $00CC).
 ; El grupo es entonces su valor + 1 (c5_grupo carga en esta parada todas las páginas de ese nivel y el reloj no las saca:
 ; una parada larga al empezar un nivel, como la carga de un CD, en vez de muchas cortas dentro), y la página que faltaba
-; se aprende: sin grupo, pasa al del nivel (si tiene menos de CN_MAX de su lado, PRG o CHR); de otro nivel, pasa a fija
-; (si hay menos de CN_FIJAS fijas de su lado). c5_falta graba luego el perfil (c5_perfil_grabar): la próxima vez se carga
-; al entrar en el nivel.
-CN_MAX   = 40
-CN_FIJAS = 24
+; se aprende: sin grupo, pasa al del nivel; de otro nivel, pasa a fija; solo si las fijas y las del nivel de su lado (PRG o
+; CHR) no llegan a CN_TOPE. Un perfil que ya pasa del tope en algún lado no usa los niveles (los grupos llenarían la
+; caché y el reloj tendría que sacar una fija). c5_falta graba luego el perfil (c5_perfil_grabar): la próxima vez se
+; carga al entrar en el nivel.
+CN_TOPE  = 40                   ; fijas + las del nivel, por lado: el reloj necesita huecos libres (si no, saca una
+                                ; fija y el juego se cuelga: una página que lee desde la WRAM, por ejemplo)
 T_RUT    = $D600                ; (mj_ovl.s) zona de trabajo: aquí, la lectura de la RAM guardada
 REG_RAM_BANCO = 129
 c5_nivel:
@@ -606,7 +607,19 @@ c5_nivel:
         bcs     @r                      ; (grupos 1-126)
         adc     #1
         sta     c5_g
-        ; ---- aprender la página que faltaba
+        ldx     #0                      ; un perfil que pasa del tope (de otra versión): sin carga por niveles
+        jsr     cn_contar
+        bcs     @no
+        ldx     #$80
+        jsr     cn_contar
+        bcs     @no
+        ; ---- aprender la página que faltaba (si su lado aún cabe)
+        lda     mj_ven
+        and     #$80
+        tax
+        jsr     cn_contar
+        cmp     #CN_TOPE
+        bcs     @r
         ldx     mj_ven
         lda     sector+144,x
         bmi     @r                      ; fija
@@ -614,41 +627,33 @@ c5_nivel:
         beq     @nueva
         cmp     c5_g
         beq     @r
-        jsr     cn_contar               ; de otro nivel: fija, si caben
-        lda     cn_k
-        cmp     #CN_FIJAS
-        bcs     @r
-        ldx     mj_ven
-        lda     sector+144,x
+        lda     sector+144,x            ; de otro nivel: fija
         ora     #$80
         sta     sector+144,x
 @r:     rts
-@nueva: jsr     cn_contar
-        cpy     #CN_MAX
-        bcs     @r
-        lda     c5_g
-        ldx     mj_ven
+@nueva: lda     c5_g
         sta     sector+144,x
         rts
+@no:    lda     #$FF
+        sta     c5_g
+        rts
 
-; De la mitad de mj_ven (PRG 0-127, CHR 128-255): Y = las páginas del grupo c5_g, cn_k = las fijas.
+; La mitad que empieza en X (0 = PRG, $80 = CHR): A = las fijas más las del grupo c5_g; acarreo = 1 si pasa de CN_TOPE.
 cn_contar:
-        lda     mj_ven
-        and     #$80
-        tax
-        ldy     #0
-        sty     cn_k
+        lda     #0
+        sta     cn_k
 @l:     lda     sector+144,x
-        bpl     :+
-        inc     cn_k
-:       and     #$7F
+        bmi     @si
+        and     #$7F
         cmp     c5_g
         bne     :+
-        iny
+@si:    inc     cn_k
 :       inx
         txa
         and     #$7F
         bne     @l
+        lda     cn_k
+        cmp     #CN_TOPE + 1
         rts
 
 cn_leer:                                ; (en T_RUT) A = el byte X de la RAM del juego guardada (banco 9, $6000 + dirección)

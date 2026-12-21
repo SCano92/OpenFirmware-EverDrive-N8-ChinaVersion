@@ -15,8 +15,8 @@ clave, +16 la página de cada hueco (de BASE.sc5: el contenido inicial de la cac
 Grupos a partir de mediciones de EmuDrive (Herramientas → Medir los bancos), una o más por nivel (--nivel N=archivo):
   - las páginas que solo usa un nivel: su grupo;
   - las que usan dos o más niveles (el motor, el jugador, el marcador, los menús): fijas, las más usadas primero, hasta
-    --fijas-prg / --fijas-chr; las que no caben quedan sin grupo (se cargan de una en una, como antes);
-  - un grupo de más de 40 páginas de un lado se queda con las 40 más usadas.
+    --fijas-prg / --fijas-chr (antes, las fijas de BASE); las que no caben quedan sin grupo (se cargan de una en una, como antes);
+  - las fijas y las de un nivel no pasan de 40 por lado (CN_TOPE en cb_ovl.s): se quedan las más usadas.
 
 --modelo cuenta las paradas con un modelo del reloj de c5_meter (por fotogramas, no por instrucciones: para comparar),
 con el perfil BASE y con el nuevo, en cada medición como si fuera una sesión aparte (empezando con la caché de BASE).
@@ -28,8 +28,7 @@ import pathlib
 import sys
 from collections import Counter
 
-CN_MAX = 40          # cb_ovl.s
-CN_FIJAS = 24
+CN_TOPE = 40         # cb_ovl.s: fijas + las de un nivel, por lado (el reloj necesita huecos libres)
 
 
 def leer(f):
@@ -74,7 +73,7 @@ class Cache:
             if p in self.huecos[y]:
                 self.ref[y].add(self.huecos[y].index(p))
 
-    def meter(self, p, cg, ref):
+    def meter(self, p, cg, ref, pedida=True):
         y = p >> 7
         if p in self.huecos[y]:
             return
@@ -90,6 +89,8 @@ class Cache:
             h = c
             break
         if h is None:
+            if not pedida:                       # 1.3.0.61: las de un grupo no sacan una que se usa
+                return
             h = c
         ref[y].add(h)
         self.huecos[y][h] = p
@@ -102,18 +103,19 @@ class Cache:
         if self.clave is not None and nivel is not None and nivel < 0x7E:
             cg = nivel + 1
             b = self.g[p]
-            mitad = range(0, 128) if p < 128 else range(128, 256)
-            if not b & 0x80:
+            tope = lambda m: sum(1 for i in m if self.g[i] & 0x80 or self.g[i] & 0x7F == cg)
+            if tope(range(128)) > CN_TOPE or tope(range(128, 256)) > CN_TOPE:
+                cg = self.g[p] & 0x7F or 0xFF
+            elif tope(range(0, 128) if p < 128 else range(128, 256)) < CN_TOPE and not b & 0x80:
                 if b & 0x7F == 0:
-                    if sum(1 for i in mitad if self.g[i] & 0x7F == cg) < CN_MAX:
-                        self.g[p] = cg
-                elif b & 0x7F != cg and sum(1 for i in mitad if self.g[i] & 0x80) < CN_FIJAS:
+                    self.g[p] = cg
+                elif b & 0x7F != cg:
                     self.g[p] |= 0x80
         self.meter(p, cg, ref)
         if cg != 0xFF:
             for i in range(256):
                 if self.g[i] & 0x7F == cg:
-                    self.meter(i, cg, ref)
+                    self.meter(i, cg, ref, False)
         self.ref = [set(), set()]
 
     def sesion(self, frames, nivel):
@@ -130,7 +132,7 @@ def main():
     a.add_argument('salida')
     a.add_argument('--clave', default='0xCC', help='dirección de la variable del nivel en la RAM del juego')
     a.add_argument('--nivel', action='append', default=[], help='N=medición.bancos.gz (valor de la clave en ese nivel)')
-    a.add_argument('--fijas-prg', type=int, default=40)
+    a.add_argument('--fijas-prg', type=int, default=16, help='fijas de PRG como mucho (las fijas de BASE primero)')
     a.add_argument('--fijas-chr', type=int, default=16)
     a.add_argument('--modelo', action='store_true')
     o = a.parse_args()
@@ -159,12 +161,14 @@ def main():
     cuenta = Counter(p for s in por_nivel.values() for p in s)
     g = bytearray(256)
     for lado, lim in ((range(0, 128), o.fijas_prg), (range(128, 256), o.fijas_chr)):
-        comp = sorted((p for p in lado if cuenta[p] >= 2), key=lambda p: -uso[p])
-        for p in comp[:lim]:
+        fijas = [p for p in lado if base[144 + p] & 0x80]          # las de BASE (p. ej. las que se leen desde la WRAM)
+        comp = sorted((p for p in lado if cuenta[p] >= 2 and p not in fijas), key=lambda p: -uso[p])
+        for p in (fijas + comp)[:max(lim, len(fijas))]:
             g[p] = 0x80
+        nf = sum(1 for p in lado if g[p] & 0x80)
         for n, s in por_nivel.items():
             unicas = sorted((p for p in s if p in lado and cuenta[p] == 1), key=lambda p: -uso[p])
-            for p in unicas[:CN_MAX]:
+            for p in unicas[:CN_TOPE - nf]:
                 g[p] = n + 1
     nuevo = bytearray(base)
     nuevo[8] = ord('N')

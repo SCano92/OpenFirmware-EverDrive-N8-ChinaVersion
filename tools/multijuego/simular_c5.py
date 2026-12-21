@@ -573,7 +573,7 @@ def huecos():
     return pr, ch
 
 
-GR = {'paradas': 0, 'cargadas': 0, 'mal': [], 'fijas_fuera': [], 'fijas': set(), 'niveles': set()}
+GR = {'paradas': 0, 'cargadas': 0, 'mal': [], 'fijas_fuera': [], 'fijas': set(), 'niveles': set(), 'saltadas': 0}
 
 
 def grupos_bien(pg):
@@ -588,7 +588,9 @@ def grupos_bien(pg):
         GR['niveles'].add(v)
     if gid:
         falta = [q for q, v in GRUPO.items() if v & 0x7F == gid and q not in esta]
-        if falta:
+        if falta and NIVELES:                            # 1.3.0.61: sin hueco libre, las del nivel se quedan sin cargar
+            GR['saltadas'] += len(falta)
+        elif falta:
             GR['mal'].append((pg, falta))
     fuera = [q for q in GR['fijas'] if q not in esta]
     if fuera:
@@ -676,7 +678,7 @@ def jugar(cuadros, guion):
                   f'({time.time() - t0:.0f} s)', flush=True)
     if GRUPO:
         comprobar(not GR['mal'] and not GR['fijas_fuera'],
-                  f'los grupos: tras {GR["paradas"]} paradas, cada grupo entero y ninguna fija fuera '
+                  f'los grupos: tras {GR["paradas"]} paradas, cada grupo entero ({GR["saltadas"]} del nivel sin hueco) y ninguna fija fuera '
                   f'({GR["mal"][:3]} / {GR["fijas_fuera"][:3]})')
     apu = [x for x in m.apu_os if x != (0x4015, 0x0F)]
     comprobar(not apu and len(m.apu_os) == len(m.paradas) - n0,
