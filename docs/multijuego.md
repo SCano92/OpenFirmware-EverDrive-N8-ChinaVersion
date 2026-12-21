@@ -209,3 +209,6 @@ ir **por niveles**:
   hay hueco libre (solo la que faltaba puede sacar una en uso); las fijas y las de un nivel no pasan de 40 por lado
   (CN_TOPE: ni al aprender ni en el perfil; un perfil que pasa no usa los niveles), y niveles_a_sc5.py deja 16 de PRG
   fijas (las de antes primero, las que se leen desde la WRAM).
+- **1.3.0.62**: `c5_nivel` vuelve a la ranura `$80` (cada parada ya no carga la `$81` y vuelve a cargar la `$80`: 16
+  sectores menos) y `c5_perfil_abrir` (solo al lanzar) pasa a la `$81`, por `mj_cb` con `mj_cbf = 2`. En EmuDrive 1.18.5,
+  con clústeres de 32 KiB y la microSD «real», una parada de una página de Mega Man 7 dura unos 0,4 s.

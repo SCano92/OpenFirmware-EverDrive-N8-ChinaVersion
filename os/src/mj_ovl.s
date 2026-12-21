@@ -49,7 +49,7 @@
         .export mj_ok, mj_mapper, mj_n20
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
         .import l_grande, l_trainer, l_cfg, mj_cb, mj_cbf
-        .export mj_ven, c5_g
+        .export mj_prg16, mj_chr8, c5_pag, c5_i, pf_guarda
         .import pt_buscar, crear, pt_carp, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
         .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
         .importzp clus, sd_lba, pp
@@ -115,6 +115,7 @@ c5_pide:    .res 1              ; c5_meter: la página
 c5_y:       .res 1              ; y 0 PRG / 1 CHR
 c176_k:     .res 1
 c5_g:       .res 1              ; 117 (1.3.0.45): c5_grupo, el grupo de la página que faltaba
+cn_k:       .res 1             ; c5_nivel: las fijas y las del nivel de un lado
 c5_gi:      .res 1              ; y la página que se mira
 c5_rx:      .res 1              ; c5_meter: el byte de c5_ref del hueco candidato
 m45_u:      .res 1              ; 114: m45_gen
@@ -1235,7 +1236,9 @@ c5_inicial5:
         bpl     @d
         jsr     c5_ultima
         sta     c5_pag+63
-        jsr     c5_perfil_abrir         ; (si falla, sin perfil: no se guarda nada)
+        lda     #2                      ; c5_perfil_abrir (cb_ovl.s, ranura $81; 1.3.0.62): si falla, sin perfil
+        sta     mj_cbf
+        jsr     mj_cb
         ; ---- CHR que cabe: de una vez (en los huecos 0-63)
         lda     mj_chr8
         beq     @prg                    ; CHR-RAM
@@ -1382,122 +1385,6 @@ PERFIL    = $6278               ; banco 8 (con pila, en el hueco libre entre N8G
 PF_GUARDA = 24                  ; pt_carp (2), pt_dclus (4), pt_eclus (4), pt_lba (4), pt_idx (1), pt_clus (4), pt_tam (4) y
                                 ; pt_sect_nueva (1), seguidos (partida.s)
 
-c5_perfil_abrir:
-        lda     #0
-        sta     PERFIL
-        sta     pt_eep
-        ldx     #PF_GUARDA - 1
-:       lda     pt_carp,x
-        sta     pf_guarda,x
-        dex
-        bpl     :-
-        lda     #<n_cache               ; 1.3.0.44: el perfil, en EDFC/CACHE (EDFC/SAVE es de las partidas)
-        sta     pt_carp
-        lda     #>n_cache
-        sta     pt_carp+1
-        ldy     #'C'
-        ldx     #'5'
-        jsr     pf_ext
-        jsr     pt_buscar
-        bcc     :+
-        jmp     @fin
-:
-        lda     pt_hallada
-        bne     @hay
-        lda     pt_col                  ; el 8.3 inventado es de otro: sin perfil
-        beq     :+
-        jmp     @fin
-:
-        lda     #1
-        sta     pt_sect_nueva
-        jsr     crear
-        bcs     @fin
-        jmp     @pc                     ; (crear deja el primer clúster en pt_clus; clus ya es otro)
-@hay:   lda     pt_tam+3                ; al menos un sector
-        ora     pt_tam+2
-        bne     :+
-        lda     pt_tam+1
-        cmp     #2
-        bcc     @fin
-:
-@pc:    ldx     #3
-:       lda     pt_clus,x
-        sta     clus,x
-        dex
-        bpl     :-
-@lba:   lda     clus                    ; un clúster de verdad (no el 0 de un archivo vacío)
-        ora     clus+1
-        ora     clus+2
-        ora     clus+3
-        beq     @fin
-        jsr     clus_a_lba
-        ldx     #3
-:       lda     dir_lba,x
-        sta     PERFIL+1,x
-        sta     sd_lba,x
-        dex
-        bpl     :-
-        lda     #$C5
-        sta     PERFIL
-        jsr     pf_ok                   ; el perfil: si es de esta ROM (firma y tamaños), a c5_pag
-        bcs     @fin
-        jsr     c5_ultima               ; la última página siempre en el hueco 63 (los vectores no paran)
-        sta     c5_i
-        ldx     #127
-@c:     lda     sector+16,x
-        cpx     #63
-        bcs     :+
-        cmp     c5_i
-        bne     :+
-        lda     #$FF
-:       sta     c5_pag,x
-        dex
-        bpl     @c
-        lda     c5_i
-        sta     c5_pag+63
-@fin:   ldx     #PF_GUARDA - 1          ; la partida del juego y la carpeta (EDFC/SAVE), como estaban
-:       lda     pf_guarda,x
-        sta     pt_carp,x
-        dex
-        bpl     :-
-        ldy     #'R'
-        ldx     #'M'
-; pt_corto y pt_nom con la extensión .sY X («srm» de partida_nombre, o «sc5»)
-pf_ext: sty     pt_corto+9
-        stx     pt_corto+10
-        lda     pt_lfn
-        beq     @r
-        txa
-        pha
-        tya
-        ora     #$20                    ; en minúsculas
-        pha
-        lda     pt_len                  ; los dos últimos caracteres del nombre largo
-        sec
-        sbc     #2
-        asl
-        tax                             ; (pt_nom < 512 bytes: X = 2 x carácter, con el acarreo al byte alto)
-        lda     #0
-        rol
-        tay
-        txa
-        clc
-        adc     #<pt_nom
-        sta     pp
-        tya
-        adc     #>pt_nom
-        sta     pp+1
-        ldy     #0
-        pla
-        sta     (pp),y
-        ldy     #2
-        pla
-        cmp     #'A'
-        bcc     :+
-        ora     #$20
-:       sta     (pp),y
-@r:     rts
-
 ; Escribe el perfil (si se abrió al lanzar) con la caché de ahora. Usa `sector`.
 c5_perfil_grabar:
         lda     PERFIL
@@ -1544,9 +1431,108 @@ c5_gleer:
         sta     sector+256,x
         inx
         bne     :-
-@g:     lda     #1                      ; c5_g = el grupo de la página que falta ($FF = ninguno) o, con un perfil por
-        sta     mj_cbf                  ; niveles, el del nivel (y aprende la página): c5_nivel (cb_ovl.s, ranura $81)
-        jmp     mj_cb
+@g:     ; (sigue en c5_nivel) c5_g = el grupo de la página que falta ($FF = ninguno) o, con un perfil por niveles, el
+        ; del nivel (y aprende la página)
+; ---------------------------------------------------------------------------------------------------- 117: por niveles
+; (1.3.0.60; aquí, en la ranura $80, desde la 1.3.0.62) Desde c5_gleer (en cada página que falta del MMC5 grande, con
+; `sector` = el perfil): c5_g = el grupo de la página que falta (como hasta ahora: +144 del perfil, $FF = ninguno).
+; Perfil por niveles (+8 = 'N'): +9/+10 = la dirección de una variable de la RAM del juego (el nivel; Mega Man 7: $00CC).
+; El grupo es entonces su valor + 1 (c5_grupo carga en esta parada todas las páginas de ese nivel y el reloj no las saca:
+; una parada larga al empezar un nivel, como la carga de un CD, en vez de muchas cortas dentro), y la página que faltaba
+; se aprende: sin grupo, pasa al del nivel; de otro nivel, pasa a fija; solo si las fijas y las del nivel de su lado (PRG o
+; CHR) no llegan a CN_TOPE. Un perfil que ya pasa del tope en algún lado no usa los niveles (los grupos llenarían la
+; caché y el reloj tendría que sacar una fija). c5_falta graba luego el perfil (c5_perfil_grabar): la próxima vez se
+; carga al entrar en el nivel.
+CN_TOPE  = 40                   ; fijas + las del nivel, por lado: el reloj necesita huecos libres (si no, saca una
+                                ; fija y el juego se cuelga: una página que lee desde la WRAM, por ejemplo)
+CN_RAM_BANCO = 129
+c5_nivel:
+        ldx     mj_ven
+        lda     sector+144,x
+        and     #$7F
+        bne     :+
+        lda     #$FF
+:       sta     c5_g
+        lda     sector+8
+        cmp     #'N'
+        bne     @r
+        ldx     #(CN_LEN - 1)           ; la lectura, a T_RUT (cambia el banco de $6000-$7FFF: aquí no puede correr)
+:       lda     cn_leer,x
+        sta     T_RUT,x
+        dex
+        bpl     :-
+        lda     sector+10
+        and     #7
+        ora     #$60
+        sta     T_RUT + CN_HI
+        ldx     sector+9
+        jsr     T_RUT
+        cmp     #$7E
+        bcs     @r                      ; (grupos 1-126)
+        adc     #1
+        sta     c5_g
+        ldx     #0                      ; un perfil que pasa del tope (de otra versión): sin carga por niveles
+        jsr     cn_contar
+        bcs     @no
+        ldx     #$80
+        jsr     cn_contar
+        bcs     @no
+        ; ---- aprender la página que faltaba (si su lado aún cabe)
+        lda     mj_ven
+        and     #$80
+        tax
+        jsr     cn_contar
+        cmp     #CN_TOPE
+        bcs     @r
+        ldx     mj_ven
+        lda     sector+144,x
+        bmi     @r                      ; fija
+        and     #$7F
+        beq     @nueva
+        cmp     c5_g
+        beq     @r
+        lda     sector+144,x            ; de otro nivel: fija
+        ora     #$80
+        sta     sector+144,x
+@r:     rts
+@nueva: lda     c5_g
+        sta     sector+144,x
+        rts
+@no:    lda     #$FF
+        sta     c5_g
+        rts
+
+; La mitad que empieza en X (0 = PRG, $80 = CHR): A = las fijas más las del grupo c5_g; acarreo = 1 si pasa de CN_TOPE.
+cn_contar:
+        lda     #0
+        sta     cn_k
+@l:     lda     sector+144,x
+        bmi     @si
+        and     #$7F
+        cmp     c5_g
+        bne     :+
+@si:    inc     cn_k
+:       inx
+        txa
+        and     #$7F
+        bne     @l
+        lda     cn_k
+        cmp     #CN_TOPE + 1
+        rts
+
+cn_leer:                                ; (en T_RUT) A = el byte X de la RAM del juego guardada (banco 9, $6000 + dirección)
+        lda     #CN_RAM_BANCO
+        sta     REG_SEL
+        lda     #9
+        sta     REG_DAT
+cn_lda: lda     $6000,x
+        ldy     #8                      ; el banco del OS
+        sty     REG_DAT
+        ldy     #0
+        sty     REG_SEL
+        rts
+CN_LEN = * - cn_leer
+CN_HI  = cn_lda + 2 - cn_leer
 
 ; Lee el sector sd_lba y mira si es un perfil de esta ROM (firma y tamaños). Acarreo = 0 si lo es.
 pf_ok:  jsr     leer_sector
@@ -1931,7 +1917,6 @@ c176_ventana:
 c176_tam: .byte 16, 8, 1, 2             ; páginas de la ventana en los modos 1-4 (256, 128, 16 y 32 KiB)
 
 c5_mask: .byte 31, 63, 63, 63           ; por c5_k: PRG y CHR (63, 162, 176) y PRG y CHR del MMC5 (117)
-n_cache: .byte "CACHE      "    ; EDFC/CACHE: los perfiles de la caché del 117 (<juego>.sc5)
 c5_roff: .byte 0, 4, 0, 8
 c5_poff: .byte 0, 32, 0, 64
 bits:    .byte 1, 2, 4, 8, 16, 32, 64, 128
