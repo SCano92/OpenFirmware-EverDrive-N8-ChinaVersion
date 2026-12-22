@@ -185,9 +185,11 @@ mjo_inicial:
         sta     l_chr8
 :       sta     mj_chr8
         lda     l_mapper
-        cmp     #90                     ; el 90 grande (119.RBF) va por el camino del 256 (jy_inicial)
+        cmp     #90                     ; el 90 grande (119.RBF) y el 53 (113.RBF) van por el camino del 256 (ob_inicial)
+        beq     @z
+        cmp     #53
         bne     :+
-        lda     #0
+@z:     lda     #0
 :       sta     mj_mapper
         lda     l_n20
         sta     mj_n20

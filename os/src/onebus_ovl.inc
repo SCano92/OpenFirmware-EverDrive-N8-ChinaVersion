@@ -29,8 +29,10 @@ ob_inicial:
         lda     l_grande
         cmp     #119
         beq     jy_inicial
-        lda     #32                     ; el reg 132 tapa lo que cabe en la SRAM (el 118 no lo usa)
-        sta     l_prg16
+        ldx     #32                     ; el reg 132 tapa lo que cabe en la SRAM (el 118 no lo usa)
+        stx     l_prg16
+        cmp     #113
+        beq     s53_inicial
         rts
 @cero:  jsr     ob_sel
         lda     #0
@@ -65,6 +67,55 @@ jy_inicial:
         sta     l_n20
         sta     mj_n20
         rts
+; ---- 113: el 53 (Supervision, los «Super 8-in-1»; mapper_sv53.v): 32 KiB de menú y juegos de 128 KiB. El menú va al
+; lanzar al 0x20000 de la SRAM PRG y se queda; el juego elegido, entero, al 0x00000. En $5FE9, el juego que falta; en la
+; entrada 0 de la tabla, el que hay. mj_p176 = $80. El submapper 1 no lo mira la FPGA (es para EmuDrive).
+s53_inicial:
+        lda     #$80
+        sta     mj_p176
+        lda     #0
+        sta     l_mapper
+        sta     mj_mapper
+        sta     ob_lado
+        sta     ob_inf
+        lda     #$11
+        sta     l_n20
+        sta     mj_n20
+        lda     #4                      ; el menú: 4 páginas de 8 KiB, al hueco 16
+        sta     ob_n
+        lda     #16
+        sta     ob_h
+        lda     #0
+        tax
+        jsr     ob_copia
+        rol     c5_bit
+        rts
+s53_carga:
+        lda     OB_PAG                  ; (antes de tocar la tabla: luego ya no falta)
+        sta     ob_pl
+        lda     #16
+        sta     ob_n
+        lda     #0
+        sta     ob_h
+        sta     ob_inf
+        jsr     fk_ind                  ; la entrada 0
+        lda     ob_pl
+        ora     #$80
+        sta     REG_DAT
+        lda     mj_prg16                ; juegos: (prg16 - 2) / 8 (8 o 16; validado)
+        lsr
+        lsr
+        lsr
+        sec
+        sbc     #1
+        and     ob_pl
+        asl
+        asl
+        asl
+        asl
+        adc     #4                      ; (acarreo = 0) tras el menú
+        ldx     #0
+        jmp     ob_copia
 jy_carga:
         lda     ob_inf
         and     #$1F
@@ -156,9 +207,11 @@ ob_carga:
         sta     ob_lado
         jsr     ob_sel
         lda     mj_p176
-        beq     :+
-        jmp     jy_carga
-:       lda     ob_inf                  ; el tamaño: por $410B bits 2-0 o por $201A bits 2-0
+        beq     @ob
+        bpl     :+
+        jmp     s53_carga
+:       jmp     jy_carga
+@ob:    lda     ob_inf                  ; el tamaño: por $410B bits 2-0 o por $201A bits 2-0
         and     #7
         ldx     ob_lado
         beq     :+

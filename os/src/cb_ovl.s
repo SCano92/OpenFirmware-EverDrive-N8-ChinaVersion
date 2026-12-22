@@ -1052,6 +1052,7 @@ fk_tam: .byte 0, 16, 8, 1, 2, 0, 0, 0
 ;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
 ;   118: el 256 (NES 2.0 o UNIF OneBus), de 1 a 8 MiB, con dos cachés (PRG y CHR)
 ;   119: el 90 (UNIF TEK90, el 45-in-1 JY-120A) de más de 512 KiB, de hasta 2 MiB de PRG y 2 MiB de CHR, con dos cachés
+;   113: también el 53 (Supervision, los «Super 8-in-1»), de 1056 o 2080 KiB
 ;   113: el 63, 115: el 176 (FK23C) y 116: el 162 (FS304), con CHR-RAM y la caché de bancos
 mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
@@ -1106,6 +1107,8 @@ mjo_validar:
         lda     l_mapper
         cmp     #63
         beq     @sin
+        cmp     #53
+        beq     @s53
         ldx     #116                    ; el 162 (FS304, el Zelda en chino): igual, hasta 255 páginas
         cmp     #162
         bne     @m176
@@ -1115,6 +1118,17 @@ mjo_validar:
         ora     l_chr8
         bne     @tamc
         jmp     @g
+@s53:   lda     l_n20                   ; el 53 (Supervision): el menú (2 bancos) y 8 o 16 juegos de 8, sin CHR-ROM
+        and     #$0F
+        ora     l_prg_hi
+        ora     l_chr8
+        bne     @tamc
+        lda     l_prg16
+        cmp     #66
+        beq     :+
+        cmp     #130
+        bne     @tamc
+:       jmp     @g
 @tamc:  jmp     @tam
 @m176:  ldx     #115                    ; el 176 (FK23C): CHR-RAM y hasta 1024 páginas de 16 KiB (16 MiB), con la caché
         cmp     #176

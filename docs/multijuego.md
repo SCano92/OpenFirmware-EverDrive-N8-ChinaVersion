@@ -336,3 +336,15 @@ Son multijuegos de las consolas VT02/VT03 (una NES en un chip): el programa y lo
   0 a 5 s al elegir cada uno, sin paradas jugando. El 23 plus 222-in-1 sigue igual (8 juegos).
 - El OS 1.3.0.69 y este 115.RBF van juntos.
 - **En la consola** (dic. 2026): los seis juegos funcionan.
+
+## 113.RBF: mapper 53, Supervision (1.3.0.70, los «Super 8-in-1» V8 y V9)
+
+32 KiB de menú al principio del archivo y 8 juegos de 128 KiB (la placa admite 16), todos con CHR-RAM.
+
+- **`mapper_sv53.v`**, junto al 63 en el 113.RBF. El menú va al `0x20000` de la SRAM PRG al lanzar y se queda; el juego elegido
+  va entero al `0x00000` en la única parada. La «tabla» es un solo dato: qué juego hay.
+- Comparte el camino del 118 (número 256, vectores por `$5FF8`, `$5FE8-$5FEA`); `s53_inicial` y `s53_carga` en
+  `onebus_ovl.inc`, `mj_p176` = `$80`. El submapper 1 solo sirve para que EmuDrive lo distinga.
+- **ROM que admite:** `.nes` del mapper 53 de 1056 o 2080 KiB con el menú delante. Los volcados con el menú detrás, no.
+- **Pruebas.** `tb_sv53`; en EmuDrive con el OS de verdad y la microSD «real», los 16 juegos: menos de 1 s al abrir la ROM y
+  1,5 s al elegir cada uno, sin paradas jugando.

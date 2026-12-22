@@ -203,7 +203,8 @@ module n8_top (
     assign      mj_rbf = 1'b1;
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
-    assign      mj_on = ({mapper_hi, mapper_os} == 12'd63);
+    wire        es53  = ({mapper_hi, mapper_os} == 12'd256);   // el mapper 53, que el OS lanza como 256 (mapper_sv53.v)
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd63) || es53;
 `elsif N8_RBF_114
     // 114.RBF: el mapper 45 (GA23C, multijuegos MMC3 como el Mario Party de 2 MiB) de más de 512 KiB, como el 111: la
     // petición desde la RAM (el menú salta a los juegos por JMP ($FFFC) desde la RAM) y los registros congelados.
@@ -304,7 +305,9 @@ module n8_top (
 `else
         .c_op(1'b0),
 `endif
-`ifdef N8_RBF_115
+`ifdef N8_RBF_113
+        .c_gan(es53), .c_vj(es53), .c_info(8'd0),            // 113.RBF: solo el 53, como el 118; el 63, como siempre
+`elsif N8_RBF_115
         .c_gan(1'b1), .c_vj(1'b1), .c_info(c_info),         // 115.RBF: el gancho de $5FF4, el bloque y el modo en $5FFC y (1.3.0.69) los vectores por $5FF8
 `elsif N8_RBF_118
         .c_gan(1'b1), .c_vj(1'b1), .c_info(c_info),         // 118.RBF: además, los vectores por $5FF8
@@ -758,6 +761,8 @@ module n8_top (
 `ifdef N8_RBF_113
     // 113.RBF: el mapper 63 (Powerful 250-in-1, hasta 4 MiB de PRG) con la caché de bancos (docs/cache-bancos.md).
     // El latch solo vuelve a cero con RESET (map_reset) y se congela en el modo OS.
+    wire       miss63, miss_a63, miss53;
+    wire [7:0] req63, ref63, req53, ref53;
     wire [26:0] bus_063;
     assign bus_063[26] = 1'b0;
     mapper_bmc63 m063 (
@@ -767,7 +772,26 @@ module n8_top (
         .prg_wr(bus_063[5]), .chr_en(bus_063[4]), .chr_wr(bus_063[3]), .ciram_en(bus_063[2]),
         .ciram_a10(bus_063[1]), .irq(bus_063[0]),
         .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
-        .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
+        .c_miss(miss63), .c_miss_a(miss_a63), .c_req(req63), .c_ref(ref63) );
+    // Y el mapper 53 (Supervision, los «Super 8-in-1»; 1.3.0.70): el menú fijo en la SRAM y el juego elegido, entero.
+    wire [26:0] bus_053;
+    assign bus_053[26] = 1'b0;
+    assign bus_053[6]  = 1'b0;
+    assign bus_053[5]  = 1'b0;
+    assign bus_053[0]  = 1'b0;
+    mapper_sv53 m053 (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_wr_n(ppu_wr_n), .rst(map_reset), .clk(clk),
+        .prg_a(bus_053[25:17]), .chr_a(bus_053[16:8]), .prg_rom_en(bus_053[7]),
+        .chr_en(bus_053[4]), .chr_wr(bus_053[3]), .ciram_en(bus_053[2]), .ciram_a10(bus_053[1]),
+        .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_miss(miss53), .c_req(req53), .c_ref(ref53) );
+    // en el modo OS el mapper es el $FF: se ve cuál estaba por el que se paró (es53_u)
+    reg es53_u = 1'b0;
+    always @(posedge clk) if (!os_mode) es53_u <= es53;
+    assign c_miss   = es53 ? miss53 : miss63;
+    assign c_miss_a = es53 ? miss53 : miss_a63;
+    assign c_req    = es53 ? req53 : req63;
+    assign c_ref    = es53_u ? ref53 : ref63;
 `endif
 `ifdef N8_RBF_115
     // 115.RBF: el mapper 176 (FK23C, hasta 16 MiB de PRG; submapper 3 = Super Mario 160-in-1) con la caché de bancos.
@@ -963,6 +987,7 @@ module n8_top (
 `endif
 `ifdef N8_RBF_113
             8'd63:                             g = bus_063;
+            12'd256:                           g = bus_053;
 `endif
 `ifdef N8_RBF_115
             12'd176:                           g = bus_176c;
