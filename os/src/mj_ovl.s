@@ -1189,7 +1189,7 @@ c5_inicial5:
 @hueco: lda     #0
         sta     c5_i
 @h:     ldx     c5_i
-        jsr     c5_grande               ; Z = 0 si la mitad de c5_i no cabe
+        jsr     c5_grande_h             ; Z = 0 si la mitad de c5_i no cabe
         beq     @hs
         ldx     c5_i
         lda     c5_pag,x
@@ -1233,7 +1233,7 @@ c5_inicial5:
         bne     @t
         ldx     #0                      ; las cargadas hueco a hueco: tabla[página] = $80 + hueco
 @tc:    stx     c5_i
-        jsr     c5_grande
+        jsr     c5_grande_h
         beq     @tn
         ldx     c5_i
         lda     c5_pag,x
@@ -1264,19 +1264,28 @@ c5_inicial5:
         rts
 @err:   jmp     mj_err
 
-; X = sitio en c5_pag (0-127): Z = 0 si es de la mitad que no cabe en la SRAM (PRG de más de 512 KiB, o CHR-ROM de más)
+; X = página de la tabla (c5_grande: 0-127 PRG, 128-255 CHR) o sitio en c5_pag (c5_grande_h: 0-63 PRG, 64-127 CHR): Z = 0
+; si es de la mitad que no cabe en la SRAM (PRG de más de 512 KiB, o CHR-ROM de más). Hasta la 1.3.0.64 los sitios se
+; miraban como páginas: con la PRG que cabe y la CHR que no (Super Street Fighter 3), el juego paraba sin fin.
+c5_grande_h:
+        txa
+        asl
+        bmi     c5_gr_c
+        bpl     c5_gr_p
 c5_grande:
         txa
-        bmi     @c
+        bmi     c5_gr_c
+c5_gr_p:
         lda     mj_prg16
         cmp     #33
-        bcs     @no
-@si:    lda     #0
+        bcs     c5_gr_no
+c5_gr_si:    lda     #0
         rts
-@c:     lda     mj_chr8
+c5_gr_c:
+        lda     mj_chr8
         cmp     #65
-        bcc     @si
-@no:    lda     #1
+        bcc     c5_gr_si
+c5_gr_no:    lda     #1
         rts
 
 ; A = la última página de PRG de 8 KiB (prg16 x 2 - 1)

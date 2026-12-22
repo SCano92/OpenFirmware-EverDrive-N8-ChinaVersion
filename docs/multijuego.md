@@ -256,3 +256,12 @@ la entrada (`arranque.s`) y la copia de la RAM del juego, sus tres bytes y los r
 la pila del juego, y el manejador del OS escribía en la página cero: el juego seguía un rato y se perdía (Mortal Kombat 4,
 en la elección de luchador). Ahora lo primero es apagar la NMI, y al salir hacia un juego el vector del OS apunta a un `RTI`.
 Vale para todas las paradas (111 a 117).
+
+## Super Street Fighter 3 (1.3.0.65)
+
+- **El fallo.** Con la PRG que cabe en la SRAM (512 KiB) y la CHR que no (1 MiB), `c5_inicial5` miraba los huecos de la
+  CHR (64-127) como si fueran páginas de PRG y no los cargaba ni los ponía en la tabla; `c5_meter` los daba por cargados y
+  el juego paraba sin fin. Ahora los huecos se miran con `c5_grande_h`.
+- **El perfil** `tools/multijuego/perfiles/ssf3.json`: jugador 1 (`$3B`), rival (`$3C`; 12 = Akuma) y escenario (`$27`),
+  sin `cuando`. En EmuDrive con la microSD «real»: sin perfil, 13 paradas en mitad de 2 combates; con él, una carga de
+  0,5 a 1,5 s antes de cada combate y casi ninguna en mitad. Los finales del juego no están medidos.
