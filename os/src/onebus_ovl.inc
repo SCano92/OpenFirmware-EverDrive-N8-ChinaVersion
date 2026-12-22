@@ -46,31 +46,15 @@ ob_inicial:
 ; juntas. c5_pag + 0-3 = dónde empieza la PRG en el archivo (como mj_upd y mj_ups) y + 4-7, la CHR. mj_p176 = 1.
 jy_inicial:
         inc     mj_p176
+        jsr     jy_sitio
         ldx     #3
 @p:     lda     mj_upd,x
-        sta     c5_pag,x
         sta     c5_pag+4,x
+        lda     fk_prg,x
+        sta     c5_pag,x
         dex
         bpl     @p
-        lda     u_es
-        beq     @nes
-        lda     u_cd
-        sta     c5_pag+4
-        lda     u_cd+1
-        sta     c5_pag+5
-        lda     u_cs
-        sta     c5_pag+6
-        lda     u_cs+1
-        sta     c5_pag+7
-        jmp     @tam
-@nes:   lda     mj_prg16                ; la CHR de un .nes, tras la PRG: prg16 x 32 sectores
-        ldx     #5
-:       asl
-        rol     c5_pag+7
-        dex
-        bne     :-
-        sta     c5_pag+6
-@tam:   lda     #32
+        lda     #32
         sta     l_prg16
         lda     #64                     ; reg 133: CHR-ROM
         sta     l_chr8

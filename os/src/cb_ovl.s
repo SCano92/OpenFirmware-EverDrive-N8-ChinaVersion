@@ -54,6 +54,7 @@ cb_p:    .res 2                 ; cb_pocket: dónde se busca
 cb_x:    .res 1                 ; cb_cluster: el byte alto de X0/X1 ($50 con el submapper 1, $60 con el 0)
 mj_cbf:  .res 1                 ; lo que hace la entrada $7010 (mj_cb): 0 = cb_parche, 2-5 = ver cb_entrada (y vuelve a 0)
 fk_t:    .res 1
+fk_prg:  .res 4                 ; jy_sitio
 ob_inf:  .res 1                 ; 118 (onebus_ovl.inc): lo que falta ($5FEA)
 ob_lado: .res 1                 ; 0 PRG, 1 CHR
 ob_n:    .res 1                 ; páginas de la ventana,
@@ -826,12 +827,46 @@ p176_rut:
 ; BPL; la pantalla está apagada) por JSR $5FF4 / NOP / NOP: el gancho del 115.RBF (n8_os_iface.v, c_gan), que para si
 ; falta algo y, si no, hace el LDA $2002. Si no está, no cambia nada.
 fk_gancho:
-        lda     #0                      ; lo cargado al lanzar es del bloque 0
-        ldx     #31
-:       sta     FK_BLQ,x
+        lda     mj_chr8                 ; con CHR-ROM, la CHR entera (acarreo del fallo, en c5_bit); no lleva el gancho
+        beq     @ram
+        jsr     jy_sitio                ; (c5_pag no: aquí es la tabla de los huecos) mj_upd = donde empieza la CHR
+        lda     #0
+        sta     mj_salto
+        sta     mj_salto+1
+        jsr     mj_nada
+        lda     mj_chr8                 ; x 8192
+        lsr
+        ror     chr_rest+1
+        lsr
+        ror     chr_rest+1
+        lsr
+        ror     chr_rest+1
+        sta     chr_rest+2
+        lda     #1
+        sta     banco_chr
+        jsr     tramo_chr
+        jsr     mj_copiar
+        lda     #0
+        rol
+        sta     c5_bit
+        ldx     #3                      ; y otra vez la PRG
+:       lda     fk_prg,x
+        sta     mj_upd,x
         dex
         bpl     :-
-        lda     #31 * 8                 ; bancos de 2 KiB del hueco 31
+        ldx     #31
+        lda     #0
+        beq     @blq
+@ram:   lda     #0                      ; lo cargado al lanzar es del bloque 0
+        sta     c5_bit
+        ldx     #31
+@blq:   sta     FK_BLQ,x
+        dex
+        bpl     @blq
+        lda     mj_chr8
+        beq     :+
+        rts
+:       lda     #31 * 8                 ; bancos de 2 KiB del hueco 31
         sta     fk_t
 @b:     ldx     #REG_PRG
         stx     REG_SEL
@@ -862,6 +897,31 @@ fk_gancho:
         inc     fk_t
         bne     @b
         rts
+jy_sitio:                               ; mj_upd y mj_ups = el principio de la CHR en el archivo; los de la PRG, en fk_prg
+        ldx     #3
+:       lda     mj_upd,x
+        sta     fk_prg,x
+        dex
+        bpl     :-
+        lda     u_es
+        beq     @nes
+        lda     u_cd
+        sta     mj_upd
+        lda     u_cd+1
+        sta     mj_upd+1
+        lda     u_cs
+        sta     mj_ups
+        lda     u_cs+1
+        sta     mj_ups+1
+        rts
+@nes:   lda     mj_prg16                ; un .nes: tras la PRG, prg16 x 32 sectores
+        ldx     #5
+:       asl
+        rol     mj_ups+1
+        dex
+        bne     :-
+        sta     mj_ups
+        rts
 fk_firma: .byte $AD, $02, $20, $10, $FB, $A9, $80, $85, $09, $A9, $00, $85, $08
 FK_LEN  = * - fk_firma
 fk_nuevo: .byte $20, $F4, $5F, $EA, $EA
@@ -877,8 +937,13 @@ fk_ventana:
         lda     mj_ven+3
         and     #7
         tax
-        lda     fk_tam,x
-        sta     c176_n
+        bne     :+                      ; modo 0 (512 KiB) con CHR-ROM: el juego entero, en los 32 huecos
+        lda     mj_chr8
+        beq     :+
+        lda     #32
+        bne     @n
+:       lda     fk_tam,x
+@n:     sta     c176_n
         sta     m45_mitad
         sec                             ; la primera: página & ~(n - 1)
         sbc     #1
@@ -905,7 +970,7 @@ fk_ventana:
         jmp     fk_echa
 @v:     lda     #0                      ; el primer hueco
         cpy     #16
-        beq     :+
+        bcs     :+
         lda     #8
 :       sta     c5_hueco
         tax
@@ -1048,23 +1113,30 @@ mjo_validar:
         and     #$0F
         ora     l_prg_hi
         ora     l_chr8
-        beq     @g
-        jmp     @tam
+        bne     @tamc
+        jmp     @g
+@tamc:  jmp     @tam
 @m176:  ldx     #115                    ; el 176 (FK23C): CHR-RAM y hasta 1024 páginas de 16 KiB (16 MiB), con la caché
         cmp     #176
         bne     @m5
         lda     l_n20
         and     #$0F
-        ora     l_chr8
-        bne     @tam
-        lda     l_prg_hi                ; 4, 8 o 16 MiB justos: prg_hi = 1, 2 o 4 y prg16 = 0 (8 y 16, desde la 1.3.0.66)
+        bne     @tamc
+        lda     l_chr8                  ; con CHR-ROM (1.3.0.69), hasta 512 KiB y 2 MiB de PRG
+        beq     :+
+        cmp     #65
+        bcs     @tamc
+        lda     l_prg_hi
+        beq     @g
+        bne     @tamc
+:       lda     l_prg_hi                ; 4, 8 o 16 MiB justos: prg_hi = 1, 2 o 4 y prg16 = 0 (8 y 16, desde la 1.3.0.66)
         beq     @g
         cmp     #3
-        beq     @tam
+        beq     @tamc
         cmp     #5
-        bcs     @tam
+        bcs     @tamc
         lda     l_prg16
-        bne     @tam
+        bne     @tamc
         beq     @g
 @m5:    ldx     #117                    ; el MMC5 grande: 117.RBF (páginas de PRG de 8 KiB)
         cmp     #5

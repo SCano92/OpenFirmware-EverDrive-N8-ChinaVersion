@@ -322,3 +322,15 @@ Son multijuegos de las consolas VT02/VT03 (una NES en un chip): el programa y lo
 - En el menú se lanza con A o B; Derecha e Izquierda cambian de columna.
 - **Pruebas.** `tb_jy_cache`; en EmuDrive con el OS de verdad y la microSD «real», los 45 juegos: arrancan con los gráficos bien,
   0,5 a 0,8 s los pequeños y 3 a 8 s los grandes, sin paradas jugando. En la consola, pendiente.
+
+## 115.RBF con CHR-ROM (1.3.0.69, «6-in-1 Rockman», UNIF BMC-FK23CA, 2 MiB + 512 KiB)
+
+- **CHR-ROM y CHR-RAM a la vez.** Rockman III y V usan la CHR-ROM (512 KiB, copiada entera al lanzar: `fk_gancho`); I, II, IV y
+  VI, 8 KiB de CHR-RAM que encienden con `$5010` bit 5. La SRAM CHR es de 512 KiB, así que la RAM va en la última página de
+  8 KiB si la ROM no llega ahí y, si la llena, en la 12, que en esta ROM está vacía.
+- **Modo 0 (512 KiB).** Con CHR-ROM, `fk_ventana` carga el juego entero en los 32 huecos (IV y VI).
+- **Los vectores por `$5FF8`, como el 118.** El lanzador lee sus datos por `($30),Y` y borra la RAM antes de `JMP ($FFFC)`:
+  repetirlo tras la parada (lo que hacía el 115) leía basura. Ahora la vuelta es el `JMP` al vector, sin repetir nada.
+- **Pruebas.** `tb_cache176`; en EmuDrive con el OS de verdad y la microSD «real», los seis juegos: 9,6 s al lanzar la ROM y de
+  0 a 5 s al elegir cada uno, sin paradas jugando. El 23 plus 222-in-1 sigue igual (8 juegos). En la consola, pendiente.
+- El OS 1.3.0.69 y este 115.RBF van juntos.

@@ -345,7 +345,7 @@ fin:    lda     u_hay
         iny
         lda     (lz_dst),y
         sta     u_map+1
-        ldx     u_c8                    ; con CHR, más de 512 KiB de PRG o de CHR: solo el 90 (119.RBF)
+        ldx     u_c8                    ; con CHR, más de 512 KiB de PRG o de CHR: solo el 90 (119) y el 176 (115)
         beq     @cab
         cpx     #65
         bcs     @s90
@@ -358,6 +358,8 @@ fin:    lda     u_hay
         bne     @mg
         lda     u_map
         cmp     #90
+        beq     @cab
+        cmp     #176
         beq     @cab
 @mg:    jmp     muy_grande
 @cab:

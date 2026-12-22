@@ -223,17 +223,36 @@ module tb_cache176;
         os_reg(8'd144, 8'd0);
         arrancar;
 
-        // ---- JMP ($FFFC) desde la RAM con la página del vector fuera: $8000, parada y vuelta a repetirlo en la RAM
+        // ---- JMP ($FFFC) desde la RAM con la página del vector fuera: $8000, parada y vuelta a $5FF8 (JMP al vector)
         cpu_read(16'h0700);
         cpu_write(16'h5011, 8'h60);
         cpu_read(16'h0703); cpu_read(16'h0704); cpu_read(16'h0705);
         cpu_read(16'hFFFC); check(last_cpu_d === 8'h00, "vector: $00");
         cpu_read(16'hFFFD); check(last_cpu_d === 8'h80, "vector: $80");
         parada(16'h8000, "vector: parada en $8000");
-        ventana(5, 8'h03, "vector: vuelta a $0703 (bajo)");
-        ventana(6, 8'h07, "vector: vuelta a $0703 (alto, bit 15 = 0)");
+        ventana(5, 8'hF8, "vector: vuelta a $5FF8 (bajo)");
+        ventana(6, 8'h5F, "vector: vuelta a $5FF8 (alto, bit 15 = 0)");
         ventana(1, 8'h60, "vector: la página de ahora");
 
+        tabla(8'h60, 8'hC9); tabla(8'h7F, 8'hCA);
+        os_reg(8'd144, 8'd0);
+        arrancar;
+        expect_read(16'h5FF8, 8'hzz, 8'h6C, "vector: JMP");
+        expect_read(16'h5FF9, 8'hzz, 8'hFC, "vector: $FC");
+        expect_read(16'h5FFA, 8'hzz, 8'hFF, "vector: $FF");
+        expect_prg(16'hFFFC, 19'h2BFFC, "vector: ya de su página (hueco 10)");
+
+        // ---- CHR-ROM de 512 KiB y 8 KiB de CHR-RAM (1.3.0.69, el 6-in-1 Rockman)
+        back_to_menu;
+        for (i = 0; i < 32; i = i + 1) tabla(i, 8'h80 | i);
+        start_game12(12'd176, sub, 5'd31, 8'd63, 8'h00);
+        cpu_write(16'h5010, 8'h11); cpu_write(16'h5011, 8'h00); cpu_write(16'h5012, 8'h20);   // como el III
+        cpu_write(16'h8000, 8'h02); cpu_write(16'h8001, 8'h05); cpu_read(16'h0000);
+        expect_chr(14'h1010, 19'h41410, "CHR-ROM: base $20, banco 5 de 1 KiB");
+        ppu_access(14'h1010, 1); check(chr_we_n === 1'b1, "CHR-ROM: no se escribe");
+        cpu_write(16'h5010, 8'h21); cpu_write(16'h5012, 8'hAA); cpu_read(16'h0000);           // como el II
+        expect_chr(14'h1010, 19'h19410, "CHR-RAM: 8 KiB en la página 12");
+        ppu_access(14'h1010, 1); check(chr_we_n === 1'b0, "CHR-RAM: se escribe");
         if (errors == 0) $display("tb_cache176: TODO BIEN");
         else             $display("tb_cache176: %0d FALLOS", errors);
         $finish;

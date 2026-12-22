@@ -331,7 +331,8 @@ module n8_os_iface (
     wire c_vec = c_gan && mj_on && !os_mode && !romsel_n && cpu_rw && vector && (c_rm || c_vj) && c_miss_a && !j_on;
     // 118.RBF (c_vj, 1.3.0.67): un vector ($FFFA-$FFFF) cuya página falta se lee como $8000 y la parada, en ese opcode,
     // vuelve a $5FF8, donde la FPGA sirve JMP (vector): la CPU sigue como si lo leyera entonces, con sus registros y su
-    // pila (en el 115 la vuelta repite el lanzador desde la primera falta; el del OneBus es un bucle con X y no vale).
+    // pila (repetir el lanzador desde la primera falta, como hacía el 115 hasta la 1.3.0.68, no vale: el del OneBus es un bucle
+    // con X y el del «6-in-1 Rockman» borra la RAM, con sus propios datos, antes de saltar).
     wire v_lee = c_vj && mj_on && !os_mode && romsel_n && cpu_rw && (cpu_a[14:2] == 13'h17FE);   // $5FF8-$5FFB
     wire [7:0] v_dout = (cpu_a[1:0] == 2'd0) ? 8'h6C : (cpu_a[1:0] == 2'd1) ? {5'b11111, c_vb, 1'b0} : 8'hFF;
     wire g_lee = c_gan && mj_on && !os_mode && romsel_n && cpu_rw && (cpu_a[14:2] == 13'h17FD);   // $5FF4-$5FF7
@@ -431,7 +432,7 @@ module n8_os_iface (
             ppu_mask_j <= cpu_d;                            // 117: PPUMASK del juego
         c_ult_rw <= mj_on && !os_mode && wr &&              // 113: este ciclo, escritura de banco
                     (!romsel_n || (c_ram5 && cpu_a[14:12] == 3'b101) ||
-                     (c_vj && (cpu_a[14:4] == 11'h410 || cpu_a[14:4] == 11'h201)));   // 115: y los registros $5xxx del FK23C
+                     (c_vj && !c_ram5 && (cpu_a[14:4] == 11'h410 || cpu_a[14:4] == 11'h201)));   // 115: y los registros $5xxx del FK23C
         c_ult_w  <= wr && !(romsel_n && cpu_a[14:8] == 7'h01);   // escritura que no es de la pila
         g_on <= g_ini || (g_on && g_lee && cpu_a[1:0] == 2'd1);
         c_vd <= c_vec;

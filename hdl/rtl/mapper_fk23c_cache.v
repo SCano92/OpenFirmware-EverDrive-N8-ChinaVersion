@@ -12,6 +12,9 @@
 //     cada entrada lleva en los bits 6-5 el bloque de 4 MiB (A23-A22) de su página: si no es el de la ventana, falta. El OS
 //     tiene en la caché un solo bloque a la vez. c_info = {1, bloque de c_req, 00, modo de PRG}: con el modo sabe la
 //     ventana del juego (256 KiB >> (modo - 1), 16 y 32 KiB en los modos 3 y 4).
+//   - CHR-ROM (1.3.0.69, el «6-in-1 Rockman»: 2 MiB + 512 KiB): hasta 512 KiB, entera en la SRAM CHR, y 8 KiB de CHR-RAM que
+//     cada juego enciende ($5xx0 bit 5 o $A001). La SRAM es de 512 KiB: la RAM va en la última página de 8 KiB si la ROM no
+//     llega ahí y, si la llena, en la 12, que en esa ROM está vacía ($FF). Un juego con RAM no usa la ROM, y al revés.
 // La CHR (RAM) y la IRQ van como en mapper_fk23c.v. docs/cache-bancos.md.
 module mapper_fk23c_cache (
     input  wire [14:0] cpu_a,
@@ -27,6 +30,7 @@ module mapper_fk23c_cache (
     input  wire        clk,
     input  wire [7:0]  map_id,
     input  wire [3:0]  submapper,
+    input  wire [5:0]  chr_size,       // CHR-ROM: páginas de 8 KiB - 1
     output wire [18:10] prg_a,
     output wire        prg_rom_en,
     output wire        prg_ram_en,
@@ -248,14 +252,12 @@ module mapper_fk23c_cache (
         else if (extmode) cpage = {3'd0, cr} | cB;
         else cpage = {3'd0, cr & cim} | (cB & ~{3'd0, cim});
     end
-    // $5xx0.5 (CHR-RAM) y la RAM en el primer banco de CHR ($A001) solo valen si el cartucho tiene CHR-RAM. El OS
-    // no pasa su tamaño: con CHR-ROM, se toma la batería como indicio (en No-Intro, todos los 176 con CHR-ROM y
-    // CHR-RAM llevan batería; los multicarts sin batería no tienen CHR-RAM y ponen el bit: Super 9999999-in-1
-    // sacaba basura en la NES, 2026-11-15).
-    wire hay_chrram = cfg[7] || cfg[1];
-    wire useram = cfg[7] || (hay_chrram && (selchrram || (wramcfg && raminchr && cpage <= 11'd7)));
+    // cfg[7]: el cartucho solo tiene CHR-RAM. Con CHR-ROM, los 8 KiB de RAM valen siempre aquí (en el 105.RBF se mira la
+    // batería: allí hay multicarts que ponen el bit sin tener RAM).
+    wire useram = cfg[7] || selchrram || (wramcfg && raminchr && cpage <= 11'd7);
+    wire [5:0] pag_ram = (chr_size == 6'd63) ? 6'd12 : 6'd63;
     assign chr_raw   = useram;
-    assign chr_a     = useram ? {1'b1, cpage[7:0]} : cpage[8:0];
+    assign chr_a     = cfg[7] ? {1'b1, cpage[7:0]} : useram ? {pag_ram, cpage[2:0]} : cpage[8:0];
     assign chr_en    = !ppu_a[13];
     assign chr_wr    = useram && !ppu_wr_n && !ppu_a[13];
     assign ciram_en  = ppu_a[13];

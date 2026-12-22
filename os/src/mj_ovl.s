@@ -881,9 +881,8 @@ c176_inicial:
         jsr     c5_indice
         lda     #$9F
         jsr     c5_tabla
-        lda     #4
-        jsr     c5_cb
-        jmp     @ok
+        lda     #4                      ; (con CHR-ROM, la copia; el fallo, en c5_bit)
+        jmp     ob_ir
 
 c5_cb:  sta     mj_cbf                  ; la función A de cb_ovl.s (ranura $81)
         jmp     mj_cb

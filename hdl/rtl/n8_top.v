@@ -305,7 +305,7 @@ module n8_top (
         .c_op(1'b0),
 `endif
 `ifdef N8_RBF_115
-        .c_gan(1'b1), .c_vj(1'b0), .c_info(c_info),         // 115.RBF: el gancho de $5FF4 y el bloque y el modo en $5FFC
+        .c_gan(1'b1), .c_vj(1'b1), .c_info(c_info),         // 115.RBF: el gancho de $5FF4, el bloque y el modo en $5FFC y (1.3.0.69) los vectores por $5FF8
 `elsif N8_RBF_118
         .c_gan(1'b1), .c_vj(1'b1), .c_info(c_info),         // 118.RBF: además, los vectores por $5FF8
 `elsif N8_RBF_119
@@ -776,7 +776,7 @@ module n8_top (
     mapper_fk23c_cache m176c (
         .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
         .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk), .map_id(mapper_id[7:0]),
-        .submapper(submapper),
+        .submapper(submapper), .chr_size(chr_size),
         .prg_a(bus_176c[25:17]), .chr_a(bus_176c[16:8]), .prg_rom_en(bus_176c[7]), .prg_ram_en(bus_176c[6]),
         .prg_wr(bus_176c[5]), .chr_en(bus_176c[4]), .chr_wr(bus_176c[3]), .ciram_en(bus_176c[2]),
         .ciram_a10(bus_176c[1]), .irq(bus_176c[0]), .chr_raw(bus_176c[26]),
