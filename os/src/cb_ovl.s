@@ -28,7 +28,8 @@
         .import mj_mapper, mj_n20, sector, mj_prg16, mj_chr8, c5_pag, c5_i, pf_guarda
         .import pt_carp, pt_eep, pt_buscar, pt_hallada, pt_col, pt_sect_nueva, crear, pt_tam, pt_clus
         .import clus_a_lba, dir_lba, leer_sector, pt_corto, pt_lfn, pt_len, pt_nom
-        .importzp pp, clus, sd_lba
+        .importzp pp, clus, sd_lba, l_mapper, l_n20
+        .import fat_spc, l_trainer, l_prg_hi, l_chr8, l_prg16, l_grande
 
 REG_PRG = 128
 VENTANA = $4800
@@ -50,6 +51,7 @@ mj_cbf:  .res 1                 ; lo que hace la entrada $7010 (mj_cb): 0 = cb_p
         ovl_cabecera OVL_CB
         jmp     cb_entrada              ; $7010: mj_cb (según mj_cbf)
         jmp     mjl_anotar              ; $7013: EDFC/MJLOG.TXT, el registro del 111.RBF
+        jmp     mjo_validar             ; $7016: qué RBF juega una ROM grande (1.3.0.64; antes en la ranura $80)
 
 cb_entrada:                             ; mj_cbf: 0 = cb_parche, 2 = c5_perfil_abrir (al lanzar un 117)
         lda     mj_cbf
@@ -572,7 +574,7 @@ t_pc:    .byte  " pc=", 0
 
 
 ; ---------------------------------------------------------------------------------------------------- 117: el perfil
-; (Desde la 1.3.0.62 aquí, en la ranura $81: solo se usa al lanzar, y así c5_nivel cabe en la del multijuego y las paradas
+; (Desde la 1.3.0.62 aquí, en la ranura $81: solo se usa al lanzar, y así c5_listas cabe en la del multijuego y las paradas
 ; no cargan otra ranura.) Lo llama c5_inicial5 (mj_ovl.s) por mj_cb con mj_cbf = 2. Ver mj_ovl.s («117: el perfil»).
 PERFIL    = $6278
 PF_GUARDA = 24
@@ -635,6 +637,15 @@ c5_perfil_abrir:
         sta     PERFIL
         jsr     pf_ok                   ; el perfil: si es de esta ROM (firma y tamaños), a c5_pag
         bcs     @fin
+        lda     fat_spc                 ; las listas (+8 = 'T', mj_ovl.s) van en los sectores que siguen: tienen que estar
+        cmp     #8                      ; en el mismo clúster (4 KiB o más; las tarjetas normales, 32 KiB)
+        bcs     :+
+        lda     sector+8
+        cmp     #'T'
+        bne     :+
+        lda     #0                      ; no: sin perfil
+        sta     PERFIL
+:
         jsr     c5_ultima               ; la última página siempre en el hueco 63 (los vectores no paran)
         sta     c5_i
         ldx     #127
@@ -720,3 +731,92 @@ c5_ultima:                              ; A = la última página de PRG de 8 KiB
         sbc     #1
         rts
 n_cache: .byte "CACHE      "    ; EDFC/CACHE: los perfiles de la caché del 117 (<juego>.sc5)
+
+; ---------------------------------------------------------------------------------------------------- mj_validar
+; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
+; 512 KiB). Acarreo = 0 y l_grande = el RBF que la juega; acarreo = 1 y A = L_TAM si ninguno.
+;   117: el MMC5 (iNES o NES 2.0 sin mapper alto) de hasta 1 MiB de PRG y 1 MiB de CHR
+;   112: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
+;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
+;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
+;   113: el 63, 115: el 176 (FK23C) y 116: el 162 (FS304), con CHR-RAM y la caché de bancos
+mjo_validar:
+        lda     l_trainer               ; ninguno con «trainer»
+        beq     :+
+        jmp     @tam
+:
+        ldx     #113                    ; el 63 (Powerful 250-in-1): hasta 255 páginas de 16 KiB, CHR-RAM, con la caché
+        lda     l_mapper
+        cmp     #63
+        beq     @sin
+        ldx     #116                    ; el 162 (FS304, el Zelda en chino): igual, hasta 255 páginas
+        cmp     #162
+        bne     @m176
+@sin:   lda     l_n20
+        and     #$0F
+        ora     l_prg_hi
+        ora     l_chr8
+        beq     @g
+        jmp     @tam
+@m176:  ldx     #115                    ; el 176 (FK23C): CHR-RAM y hasta 256 páginas de 16 KiB (4 MiB), con la caché
+        cmp     #176
+        bne     @m5
+        lda     l_n20
+        and     #$0F
+        ora     l_chr8
+        bne     @tam
+        lda     l_prg_hi                ; 4 MiB justos: prg_hi = 1 y prg16 = 0
+        beq     @g
+        lsr
+        ora     l_prg16
+        bne     @tam
+        beq     @g
+@m5:    ldx     #117                    ; el MMC5 grande: 117.RBF (páginas de PRG de 8 KiB)
+        cmp     #5
+        bne     @mj
+        lda     l_n20
+        and     #$0F
+        ora     l_prg_hi
+        bne     @tam
+        lda     l_prg16
+        cmp     #65
+        bcs     @tam
+        lda     l_chr8
+        cmp     #129
+        bcc     @g
+        bcs     @tam
+@mj:    lda     l_chr8
+        cmp     #65
+        bcc     :+
+        lda     l_mapper                ; el 45: hasta 1 MiB de CHR (el Mario Party sin convertir: m45_parche)
+        cmp     #45
+        bne     @tam
+        lda     l_chr8
+        cmp     #129
+        bcs     @tam
+:
+        ldx     #112
+        lda     l_mapper
+        cmp     #228
+        beq     @g8
+        ldx     #114                    ; el 45 (GA23C: Mario Party de 2 MiB y similares)
+        cmp     #45
+        beq     @g8
+        ldx     #111
+        cmp     #12
+        bne     @tam
+        lda     l_n20
+        and     #$0F
+        cmp     #1                      ; 268 = $10C
+        bne     @tam
+        beq     @g
+@g8:    lda     l_n20
+        and     #$0F
+        bne     @tam
+@g:     stx     l_grande
+        clc
+        rts
+@tam:   lda     #L_TAM
+        sec
+        rts
+

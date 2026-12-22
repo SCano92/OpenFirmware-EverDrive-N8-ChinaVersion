@@ -58,6 +58,8 @@ reset:
         php                             ; P del juego (multijuego: se le devuelve; antes del sei para guardar su bit I)
         sei
         sta     e_a
+        lda     #0                      ; sin NMI ya (1.3.0.64): en una parada el PPUCTRL es el del juego, y una NMI entre el
+        sta     PPUCTRL                 ; txs de abajo y la copia de su RAM le pisaba el final de la pila ($01FB-$01FF)
         stx     e_x
         sty     e_y
         pla
@@ -113,7 +115,6 @@ reset:
 
         ; hardware a un estado conocido (valga para frío, reset y vuelta de un juego)
         lda     #0
-        sta     PPUCTRL                 ; sin NMI
         sta     PPUMASK                 ; sin dibujar
         lda     #9
         sta     REG_SEL
@@ -127,27 +128,27 @@ reset:
         ldx     #$0F
         lda     MJ_PEND
         cmp     #$4D
-        beq     @apu
+        beq     entra_apu
         lda     #0
         sta     APU_DMC                 ; sin IRQ del DMC
+nada    = * + 1                         ; (el $40 de aquí es también un RTI: la NMI y la IRQ que no hacen nada)
         lda     #$40
         sta     APU_CONT                ; sin IRQ de la secuencia de la APU
         bit     APU_EST                 ; borrar IRQ pendientes (en una parada no: la del juego le sigue tocando a él)
         ldx     #0                      ; canales callados
-@apu:   stx     APU_EST                 ; (escribir $4015 borra también la IRQ del DMC)
+entra_apu:
+        stx     APU_EST                 ; (escribir $4015 borra también la IRQ del DMC)
 
         ; vectores propios en la RAM (la BIOS dejó los suyos al copiar su página $FC00)
         lda     #<nada                  ; NMI provisional (está apagada) hasta tener la de verdad
         sta     $FFFA
-        lda     #>nada
-        sta     $FFFB
+        sta     $FFFE
         lda     #<reset
         sta     $FFFC
-        lda     #>reset
-        sta     $FFFD
-        lda     #<nada
-        sta     $FFFE
+        .assert >reset = >nada, lderror, "reset y nada, en la misma página"
         lda     #>nada
+        sta     $FFFB
+        sta     $FFFD
         sta     $FFFF
 
         ; Multijuego (111/112.RBF, mj_ovl.s): si la FPGA tiene un trozo pendiente, la RAM del juego (2 KiB) se guarda en el
@@ -203,8 +204,6 @@ reset:
         lda     #>nmi
         sta     $FFFB
         jmp     principal
-
-nada:   rti
 
         .segment "RODATA"
 texto_firma:

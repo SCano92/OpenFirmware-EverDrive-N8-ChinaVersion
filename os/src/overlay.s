@@ -211,7 +211,7 @@ mj_log: lda     #OVL_CB
 mj_recargar:
         llamar  OVL_MJ, 1
 mj_validar:                             ; desde leer_cabecera, con una ROM grande
-        llamar  OVL_MJ, 2
+        llamar  OVL_CB, 2
 fds_carga:
         lda     #OVL_FDS
 ; A = ranura: la lee y salta a su entrada 0. Un overlay encadena así otro al acabar (gg.s -> ss.s al lanzar un juego): el

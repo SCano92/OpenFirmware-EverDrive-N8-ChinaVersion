@@ -38,7 +38,7 @@
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp
         .importzp E_FIN, E_DATOS
         .import sd_multi_ini, sd_parar, sd_base
-        .import en_juego, vol_reg, opc_rst
+        .import nada, en_juego, vol_reg, opc_rst
         .import partida_nombre, partida_preparar, partida_marcar, partida_pendiente, pt_sect_nueva, pt_eep_tam
         .import tam_partida
         .import eep_cargar, eep_aviso, fds_carga, fds_pend, fds_bios, gg_aplicar
@@ -573,6 +573,10 @@ lanzar:
 @marca: jsr     partida_marcar          ; al volver (o al encender, si la RAM tiene pila) se guarda
 @salto: lda     #1
         sta     en_juego
+        lda     #<nada                  ; (1.3.0.64) si el cartucho vuelve al OS en una parada, una NMI del juego que entre antes
+        sta     $FFFA                   ; de apagarla no hace nada: la del OS escribe en la RAM, que es la del juego
+        lda     #>nada
+        sta     $FFFB
         jmp     ram_lanzar
 
 ; Tamaño de una partida nueva, en sectores (pt_sect_nueva), según la cabecera que hay en `sector`: la PRG-NVRAM de
@@ -677,7 +681,7 @@ lc_cab0:
 @ya:    lda     l_prg16
         ora     l_prg_hi
         beq     @tam2
-        lda     l_grande                ; ROM grande: qué RBF la juega lo decide mj_validar (overlay, mj_ovl.s)
+        lda     l_grande                ; ROM grande: qué RBF la juega lo decide mj_validar (overlay, cb_ovl.s)
         beq     @vale
         jmp     mj_validar
 @vale:  clc

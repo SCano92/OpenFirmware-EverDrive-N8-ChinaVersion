@@ -4,7 +4,7 @@
 ; GPL-3.0-or-later, código propio. Ver docs/multijuego.md y hdl/rtl/n8_os_iface.v («multijuego»).
 ;
 ; Va en su propia ranura de overlay (la 5, MJOVL, desde la 1.3.0.38; antes, tras las opciones): entradas 0 (mj_inicial), 1
-; (mj_recargar) y 2 (mj_validar) de su tabla.
+; (mj_recargar) de su tabla.
 ;
 ; mj_inicial (desde lanzar, con el 112.RBF ya configurado): guarda en ESTADO lo que hace falta para volver a leer la
 ; ROM (su primer clúster y los tamaños), copia la CHR entera y el trozo 0 de la PRG, escribe el reg 144 = 0 y deja
@@ -28,7 +28,7 @@
 ; Desde la 1.3.0.43 el MMC5 grande va al 117.RBF (CACHE = 2): la PRG en páginas de 8 KiB (64 huecos), y el contenido de la
 ; caché se guarda en EDFC/CACHE/<juego>.sc5 (hasta la 1.3.0.43, en EDFC/SAVE) para empezar con él la vez siguiente
 ; (c5_inicial5, c5_perfil_abrir/grabar).
-; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 111, 112, 113, 114, 115, 116 o 117 (l_grande), o L_TAM.
+; mj_validar (desde leer_cabecera; en cb_ovl.s, ranura $81, desde la 1.3.0.64) dice qué RBF juega una ROM grande: 111, 112, 113, 114, 115, 116 o 117 (l_grande), o L_TAM.
 ;
 ; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
 ; 160-in-1 (submapper 3, JX9003B) copia sus gráficos desde un lanzador en la RAM que cambia de banco (rutina $0300) y lee
@@ -45,7 +45,7 @@
         .setcpu "6502"
         .include "os.inc"
 
-        .export mjo_inicial, mjo_recargar, mjo_validar
+        .export mjo_inicial, mjo_recargar
         .export mj_ok, mj_mapper, mj_n20
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
         .import l_grande, l_trainer, l_cfg, mj_cb, mj_cbf
@@ -54,7 +54,7 @@
         .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
         .importzp clus, sd_lba, pp
         .import u_es, u_pd, u_ps, u_cd, u_cs, tz
-        .import e_a, e_x, e_y, e_s, e_p
+        .import nada, e_a, e_x, e_y, e_s, e_p
         .importzp lz_dst, lz_bloques, l_mapper, l_n20
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp, arch_ini
         .import sd_multi_ini, sd_parar, sd_base, en_juego
@@ -115,7 +115,9 @@ c5_pide:    .res 1              ; c5_meter: la página
 c5_y:       .res 1              ; y 0 PRG / 1 CHR
 c176_k:     .res 1
 c5_g:       .res 1              ; 117 (1.3.0.45): c5_grupo, el grupo de la página que faltaba
-cn_k:       .res 1             ; c5_nivel: las fijas y las del nivel de un lado
+cn_k:       .res 1              ; c5_listas: la lista de la última clave ($FF = ninguna)
+cn_y:       .res 1              ; dónde empieza una lista en su sector
+cn_alta:    .res 1
 c5_gi:      .res 1              ; y la página que se mira
 c5_rx:      .res 1              ; c5_meter: el byte de c5_ref del hueco candidato
 m45_u:      .res 1              ; 114: m45_gen
@@ -126,7 +128,6 @@ m45_y:      .res 1
         ovl_cabecera OVL_MJ
         jmp     mjo_inicial             ; $7010
         jmp     mjo_recargar            ; $7013
-        jmp     mjo_validar             ; $7016
 
 ; ---------------------------------------------------------------------------------------------------- mj_inicial
 mjo_inicial:
@@ -973,94 +974,6 @@ m45_chr:
 @ok:    clc
         rts
 
-; ---------------------------------------------------------------------------------------------------- mj_validar
-; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
-; 512 KiB). Acarreo = 0 y l_grande = el RBF que la juega; acarreo = 1 y A = L_TAM si ninguno.
-;   117: el MMC5 (iNES o NES 2.0 sin mapper alto) de hasta 1 MiB de PRG y 1 MiB de CHR
-;   112: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
-;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
-;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
-;   113: el 63, 115: el 176 (FK23C) y 116: el 162 (FS304), con CHR-RAM y la caché de bancos
-mjo_validar:
-        lda     l_trainer               ; ninguno con «trainer»
-        beq     :+
-        jmp     @tam
-:
-        ldx     #113                    ; el 63 (Powerful 250-in-1): hasta 255 páginas de 16 KiB, CHR-RAM, con la caché
-        lda     l_mapper
-        cmp     #63
-        beq     @sin
-        ldx     #116                    ; el 162 (FS304, el Zelda en chino): igual, hasta 255 páginas
-        cmp     #162
-        bne     @m176
-@sin:   lda     l_n20
-        and     #$0F
-        ora     l_prg_hi
-        ora     l_chr8
-        bne     @tam
-        beq     @g
-@m176:  ldx     #115                    ; el 176 (FK23C): CHR-RAM y hasta 256 páginas de 16 KiB (4 MiB), con la caché
-        cmp     #176
-        bne     @m5
-        lda     l_n20
-        and     #$0F
-        ora     l_chr8
-        bne     @tam
-        lda     l_prg_hi                ; 4 MiB justos: prg_hi = 1 y prg16 = 0
-        beq     @g
-        lsr
-        ora     l_prg16
-        bne     @tam
-        beq     @g
-@m5:    ldx     #117                    ; el MMC5 grande: 117.RBF (páginas de PRG de 8 KiB)
-        cmp     #5
-        bne     @mj
-        lda     l_n20
-        and     #$0F
-        ora     l_prg_hi
-        bne     @tam
-        lda     l_prg16
-        cmp     #65
-        bcs     @tam
-        lda     l_chr8
-        cmp     #129
-        bcc     @g
-        bcs     @tam
-@mj:    lda     l_chr8
-        cmp     #65
-        bcc     :+
-        lda     l_mapper                ; el 45: hasta 1 MiB de CHR (el Mario Party sin convertir: m45_parche)
-        cmp     #45
-        bne     @tam
-        lda     l_chr8
-        cmp     #129
-        bcs     @tam
-:
-        ldx     #112
-        lda     l_mapper
-        cmp     #228
-        beq     @g8
-        ldx     #114                    ; el 45 (GA23C: Mario Party de 2 MiB y similares)
-        cmp     #45
-        beq     @g8
-        ldx     #111
-        cmp     #12
-        bne     @tam
-        lda     l_n20
-        and     #$0F
-        cmp     #1                      ; 268 = $10C
-        bne     @tam
-        beq     @g
-@g8:    lda     l_n20
-        and     #$0F
-        bne     @tam
-@g:     stx     l_grande
-        clc
-        rts
-@tam:   lda     #L_TAM
-        sec
-        rts
-
 ; ---------------------------------------------------------------------------------------------------- 113: el 63
 ; La PRG (CHR-RAM): los primeros 512 KiB (páginas 0-31) en los huecos 0-31; la tabla, 0-31 en su hueco y el resto fuera.
 c63_inicial:
@@ -1418,35 +1331,30 @@ c5_gleer:
         lda     PERFIL
         cmp     #$C5
         bne     @cero
-        ldx     #3
-:       lda     PERFIL+1,x
-        sta     sd_lba,x
-        dex
-        bpl     :-
+        lda     #0
+        jsr     pf_lba
         jsr     pf_ok
-        bcc     @g
+        bcc     c5_listas
 @cero:  ldx     #0
         txa
 :       sta     sector,x
         sta     sector+256,x
         inx
         bne     :-
-@g:     ; (sigue en c5_nivel) c5_g = el grupo de la página que falta ($FF = ninguno) o, con un perfil por niveles, el
-        ; del nivel (y aprende la página)
-; ---------------------------------------------------------------------------------------------------- 117: por niveles
-; (1.3.0.60; aquí, en la ranura $80, desde la 1.3.0.62) Desde c5_gleer (en cada página que falta del MMC5 grande, con
-; `sector` = el perfil): c5_g = el grupo de la página que falta (como hasta ahora: +144 del perfil, $FF = ninguno).
-; Perfil por niveles (+8 = 'N'): +9/+10 = la dirección de una variable de la RAM del juego (el nivel; Mega Man 7: $00CC).
-; El grupo es entonces su valor + 1 (c5_grupo carga en esta parada todas las páginas de ese nivel y el reloj no las saca:
-; una parada larga al empezar un nivel, como la carga de un CD, en vez de muchas cortas dentro), y la página que faltaba
-; se aprende: sin grupo, pasa al del nivel; de otro nivel, pasa a fija; solo si las fijas y las del nivel de su lado (PRG o
-; CHR) no llegan a CN_TOPE. Un perfil que ya pasa del tope en algún lado no usa los niveles (los grupos llenarían la
-; caché y el reloj tendría que sacar una fija). c5_falta graba luego el perfil (c5_perfil_grabar): la próxima vez se
-; carga al entrar en el nivel.
-CN_TOPE  = 40                   ; fijas + las del nivel, por lado: el reloj necesita huecos libres (si no, saca una
-                                ; fija y el juego se cuelga: una página que lee desde la WRAM, por ejemplo)
+; ---------------------------------------------------------------------------------------------------- 117: listas
+; (1.3.0.64; sustituye a los niveles de la 1.3.0.60) c5_g = el grupo de la página que falta (+144 del perfil, $FF =
+; ninguno) o, con un perfil con listas (+8 = 'T'), 1 = todas las páginas de las listas que tocan ahora: +144 se rehace en
+; cada parada. Una lista son 32 bytes, un bit por página (0-127 PRG, 128-255 CHR), 16 por sector, desde el sector 1 del
+; archivo (seguido: generarlo con tools/multijuego/listas_a_sc5.py). En +400 del sector 0 (PL_*):
+;   +0 cuántas claves; +1 la lista común (siempre entra); +2 bit 7 = aprender; +3/+4 una variable de la RAM del juego y
+;   +5/+6 los dos valores con los que se usan las listas (dirección 0 = siempre); +7 nada; y en +8, 5 bytes por clave:
+;   dirección (2), máscara, primera lista y cuántas hay (un valor de más no pone nada).
+; Mortal Kombat 4: el jugador 1 ($59), el rival ($5A) y el escenario ($465), solo en el «VS» y en la pelea ($46).
+; Aprender: la página que faltaba y no estaba en ninguna lista se apunta en la de la última clave (Mega Man 7: el nivel).
 CN_RAM_BANCO = 129
-c5_nivel:
+T_PL     = $D700                ; zona de trabajo: copia de +400 (28 bytes) y el conjunto de páginas (32)
+T_BM     = $D720
+c5_listas:
         ldx     mj_ven
         lda     sector+144,x
         and     #$7F
@@ -1454,72 +1362,171 @@ c5_nivel:
         lda     #$FF
 :       sta     c5_g
         lda     sector+8
-        cmp     #'N'
-        bne     @r
-        ldx     #(CN_LEN - 1)           ; la lectura, a T_RUT (cambia el banco de $6000-$7FFF: aquí no puede correr)
-:       lda     cn_leer,x
+        cmp     #'T'
+        beq     :+
+@r0:    rts
+:       ldx     #31
+:       lda     sector+400,x
+        sta     T_PL,x
+        lda     #0
+        sta     T_BM,x
+        lda     cn_leer,x               ; (la lectura de la RAM del juego, a T_RUT: cambia el banco de $6000-$7FFF)
         sta     T_RUT,x
         dex
         bpl     :-
-        lda     sector+10
+        stx     c5_g                    ; $FF
+        stx     cn_k                    ; la última lista
+        lda     T_PL+4
+        ora     T_PL+3
+        beq     @si
+        ldy     #3
+        jsr     cn_ram
+        cmp     T_PL+5
+        beq     @si
+        cmp     T_PL+6
+        bne     @r0
+@si:    lda     T_PL+1
+        jsr     cn_junta
+        lda     #8
+        sta     c5_gi
+@k:     dec     T_PL
+        bmi     @ya
+        ldy     c5_gi
+        jsr     cn_ram
+        ldy     c5_gi
+        and     T_PL+2,y
+        cmp     T_PL+4,y
+        bcs     :+
+        adc     T_PL+3,y
+        sta     cn_k
+        jsr     cn_junta
+:       lda     c5_gi
+        adc     #4                      ; (acarreo = 1 o la suma se queda en 4: cn_junta y bcs lo dejan a 1)
+        sta     c5_gi
+        bne     @k
+@ya:    ldx     mj_ven                  ; ¿la que falta estaba?
+        jsr     cn_bit
+        bne     @esta
+        lda     cn_k                    ; no: apuntarla en la última lista
+        bmi     @esta                   ; (ninguna)
+        bit     T_PL+2
+        bpl     @esta
+        jsr     cn_sector
+        bcs     @esta
+        ldx     mj_ven
+        jsr     cn_bit                  ; Y = byte, A = 0; el bit, en c5_bit
+        tya
+        ora     cn_y
+        tay
+        lda     c5_bit
+        ldx     cn_k
+        jsr     cn_pone
+@esta:  lda     #0
+        jsr     pf_lba
+        jsr     pf_ok                   ; otra vez el sector 0
+        bcs     @mal
+        ldx     #0
+:       jsr     cn_bit
+        beq     :+
+        lda     #1
+:       sta     sector+144,x
+        inx
+        bne     :--
+        lda     #1
+        sta     c5_g
+        ldx     mj_ven
+        sta     sector+144,x
+@r:     rts
+@mal:   lda     #0                      ; no se leyó: sin perfil desde ahora (c5_perfil_grabar pisaría el bueno)
+        sta     PERFIL
+        jmp     c5_gleer
+
+; La lista A, al conjunto. Acarreo = 1 al salir.
+cn_junta:
+        jsr     cn_sector
+        bcs     @r
+        lda     #0
+        sta     c5_i
+@l:     ldy     cn_y
+        lda     sector,y
+        bit     cn_alta
+        bpl     :+
+        lda     sector+256,y
+:       ldx     c5_i
+        ora     T_BM,x
+        sta     T_BM,x
+        inc     cn_y
+        inx
+        stx     c5_i
+        cpx     #32
+        bne     @l                      ; (cpx con X = 32: acarreo = 1)
+@r:     rts
+
+; Lee el sector de la lista A: cn_y = dónde empieza (byte bajo) y cn_alta bit 7 = en la mitad alta. Acarreo = 1 si falla.
+cn_sector:
+        pha
+        asl
+        asl
+        asl
+        asl
+        sta     cn_alta                 ; bit 3 de la lista, al 7
+        asl
+        sta     cn_y
+        pla
+        lsr
+        lsr
+        lsr
+        lsr
+        clc
+        adc     #1
+        jsr     pf_lba
+        jmp     leer_sector
+
+; X = página: A (y Z) = su bit en el conjunto; Y = su byte, c5_bit = el bit. Conserva X.
+cn_bit: txa
+        and     #7
+        tay
+        lda     bits,y
+        sta     c5_bit
+        txa
+        lsr
+        lsr
+        lsr
+        tay
+        lda     T_BM,y
+        and     c5_bit
+        rts
+
+; sd_lba = el primer sector del perfil + A
+pf_lba: clc
+        adc     PERFIL+1
+        sta     sd_lba
+        ldx     #0
+:       lda     PERFIL+2,x
+        adc     #0
+        sta     sd_lba+1,x
+        inx
+        txa
+        eor     #3                      ; (no toca el acarreo)
+        bne     :-
+        rts
+
+cn_pone:                                ; el bit A en el byte Y del sector (mitad cn_alta) y a la SD
+        bit     cn_alta
+        bmi     :+
+        ora     sector,y
+        sta     sector,y
+        jmp     grabar_sector
+:       ora     sector+256,y
+        sta     sector+256,y
+        jmp     grabar_sector
+
+cn_ram: ldx     T_PL,y                  ; A = la variable de la RAM del juego cuya dirección está en T_PL+Y
+        lda     T_PL+1,y
         and     #7
         ora     #$60
         sta     T_RUT + CN_HI
-        ldx     sector+9
-        jsr     T_RUT
-        cmp     #$7E
-        bcs     @r                      ; (grupos 1-126)
-        adc     #1
-        sta     c5_g
-        ldx     #0                      ; un perfil que pasa del tope (de otra versión): sin carga por niveles
-        jsr     cn_contar
-        bcs     @no
-        ldx     #$80
-        jsr     cn_contar
-        bcs     @no
-        ; ---- aprender la página que faltaba (si su lado aún cabe)
-        lda     mj_ven
-        and     #$80
-        tax
-        jsr     cn_contar
-        cmp     #CN_TOPE
-        bcs     @r
-        ldx     mj_ven
-        lda     sector+144,x
-        bmi     @r                      ; fija
-        and     #$7F
-        beq     @nueva
-        cmp     c5_g
-        beq     @r
-        lda     sector+144,x            ; de otro nivel: fija
-        ora     #$80
-        sta     sector+144,x
-@r:     rts
-@nueva: lda     c5_g
-        sta     sector+144,x
-        rts
-@no:    lda     #$FF
-        sta     c5_g
-        rts
-
-; La mitad que empieza en X (0 = PRG, $80 = CHR): A = las fijas más las del grupo c5_g; acarreo = 1 si pasa de CN_TOPE.
-cn_contar:
-        lda     #0
-        sta     cn_k
-@l:     lda     sector+144,x
-        bmi     @si
-        and     #$7F
-        cmp     c5_g
-        bne     :+
-@si:    inc     cn_k
-:       inx
-        txa
-        and     #$7F
-        bne     @l
-        lda     cn_k
-        cmp     #CN_TOPE + 1
-        rts
-
+        jmp     T_RUT
 cn_leer:                                ; (en T_RUT) A = el byte X de la RAM del juego guardada (banco 9, $6000 + dirección)
         lda     #CN_RAM_BANCO
         sta     REG_SEL
@@ -1532,6 +1539,7 @@ cn_lda: lda     $6000,x
         sty     REG_SEL
         rts
 CN_LEN = * - cn_leer
+        .assert CN_LEN <= 32, error, "cn_leer se copia con 32 bytes"
 CN_HI  = cn_lda + 2 - cn_leer
 
 ; Lee el sector sd_lba y mira si es un perfil de esta ROM (firma y tamaños). Acarreo = 0 si lo es.
@@ -2013,6 +2021,10 @@ mjo_recargar:
         bpl     @r
         lda     #1
         sta     en_juego                ; un RESET en el juego vuelve al menú como siempre
+        lda     #<nada                  ; la NMI del OS, a un RTI (lanzar.s, @salto)
+        sta     $FFFA
+        lda     #>nada
+        sta     $FFFB
         jmp     T_RUT
 
 ; Corre en T_RUT (solo direcciones fijas: se puede copiar): la RAM del juego desde el banco 9, el trozo a su pila y salto.

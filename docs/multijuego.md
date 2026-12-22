@@ -184,7 +184,7 @@ banco 8 al encender (las opciones guardadas, `N8OP`).
   1952 a 1920 entradas por carpeta, y el residente de los save states (3758 bytes) cabe con 82 libres.
 - Libres en la ranura `$81`: unos 2,8 KiB (ahí irá la carga por niveles de Mega Man 7).
 
-## La caché del MMC5 por niveles (1.3.0.60-61, «tipo CD»)
+## La caché del MMC5 por niveles (1.3.0.60-63, «tipo CD»; sustituida por las listas de la 1.3.0.64)
 
 Con los grupos de la 1.3.0.45 cada página que faltaba traía las de su grupo, pero en Mega Man 7 las páginas de un nivel
 se pedían a lo largo de todo el nivel y las paradas caían en mitad del juego (el agua de Burst Man). Ahora el perfil puede
@@ -232,3 +232,27 @@ de cada uno), con una NMI o el DMC alrededor: 2252 casos. Tarda unos 5 minutos.
 228 (Action 52) y la prueba 766 pasan del 110 al 112: el mismo circuito, otro nombre. El 110 queda libre (el autor lo usa en
 una prueba suya). Ojo: con este OS y un 112.RBF de antes, Action 52 no funciona. `simular_c5.py` todavía modela la parada
 vieja del 117; el modelo nuevo está en EmuDrive (`src/multijuego.js`, `busLee`).
+
+## Las listas de la caché del 117 y la NMI al volver al OS (1.3.0.64)
+
+**Listas.** Un grupo por página no sirve cuando una página es de varios (los luchadores de Mortal Kombat 4 comparten
+muchas). El perfil con `+8` = `'T'` lleva **listas de páginas** (un bit por página) para cada valor de hasta cuatro
+variables de la RAM del juego: en cada parada `c5_listas` (`mj_ovl.s`) lee las variables de la RAM guardada, junta la
+lista de cada una y la común, y `c5_grupo` carga de una vez todo lo que falte; el reloj no saca nada de eso mientras
+toque. Una variable más (`cuando`) dice en qué momentos del juego valen. El formato, en `c5_listas` y en
+`tools/multijuego/listas_a_sc5.py`, que hace el archivo desde un `.json`; el sector 0 sigue llevando la caché de la última
+parada. Los huecos se gastan desde el 0: en `inicial`, lo menos necesario va primero (lo hace quien escribe el `.json`).
+El archivo tiene que caber en el primer clúster (4 KiB o más).
+
+- `tools/multijuego/perfiles/mk4.json`: jugador 1 (`$59`), rival (`$5A`) y escenario (`$465`), con `$46` = `$20` («VS») o
+  `$0B` (pelea). Sale de 132 combates de la CPU contra la CPU en EmuDrive (sin los remates). Con el OS de verdad y la
+  microSD «real» de EmuDrive, partidas de 5 combates: sin perfil, unas 3 o 4 paradas en mitad de cada combate; con las
+  listas, una carga de 0,5 a 1 s en el «VS» y 3 paradas sueltas en mitad de 35 combates.
+- `tools/multijuego/perfiles/mm7.json`: Mega Man 7, el nivel (`$CC`), con `aprender`: la página que falta y no está en la
+  lista del nivel se apunta en ella. Sustituye al modo `'N'` (un perfil `'N'` de antes sigue valiendo, sin aprender).
+
+**La NMI al volver al OS.** En una parada el cartucho pasa al OS con el PPUCTRL del juego. Si la NMI caía entre el `txs` de
+la entrada (`arranque.s`) y la copia de la RAM del juego, sus tres bytes y los registros iban a `$01FB-$01FF`, el final de
+la pila del juego, y el manejador del OS escribía en la página cero: el juego seguía un rato y se perdía (Mortal Kombat 4,
+en la elección de luchador). Ahora lo primero es apagar la NMI, y al salir hacia un juego el vector del OS apunta a un `RTI`.
+Vale para todas las paradas (111 a 117).
