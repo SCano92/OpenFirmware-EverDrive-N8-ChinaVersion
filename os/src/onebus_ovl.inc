@@ -29,10 +29,21 @@ ob_inicial:
         lda     l_grande
         cmp     #119
         beq     jy_inicial
+        cmp     #121
+        bne     :+
+        jmp     v121_inicial
+:
         ldx     #32                     ; el reg 132 tapa lo que cabe en la SRAM (el 118 no lo usa)
         stx     l_prg16
         cmp     #113
-        beq     s53_inicial
+        bne     :+
+        jmp     s53_inicial
+:       lda     #0                      ; 118: el 256, también si la cabecera dice 220
+        sta     l_mapper
+        lda     l_n20
+        ora     #1
+        sta     l_n20
+        sta     mj_n20
         rts
 @cero:  jsr     ob_sel
         lda     #0
@@ -67,6 +78,44 @@ jy_inicial:
         sta     l_n20
         sta     mj_n20
         rts
+; ---- 121: los de mapper_varios_cache.v, como el 119 (hueco fijo). La placa, en el submapper; en $5FEA, cuántas páginas se
+; cargan juntas (2^n). mj_p176 = 2.
+v121_inicial:
+        jsr     v121_busca
+        lda     l_n20                   ; el 215 con submapper (8237A)
+        and     #$F0
+        beq     :+
+        lda     #$10
+:       ora     v121_placa,x
+        pha
+        lda     l_chr8
+        pha
+        jsr     jy_inicial
+        inc     mj_p176
+        pla
+        bne     :+
+        sta     l_chr8                  ; CHR-RAM
+:       pla
+        sta     l_n20
+        sta     mj_n20
+        rts
+v121_busca:                             ; X = la entrada de l_mapper y l_n20 (bits 3-0), o negativo si no está
+        ldx     #V121_N - 1
+@b:     lda     l_n20
+        and     #$0F
+        cmp     v121_alto,x
+        bne     @s
+        lda     l_mapper
+        cmp     v121_map,x
+        beq     @r
+@s:     dex
+        bpl     @b
+@r:     txa
+        rts
+v121_map:   .byte 45, 0, 126, 215, 217, 46, 7, 71, 104, <289 ; (el 217 y el 7 o 71 grandes: Golden Card 6-in-1 y Pegasus 5-in-1)
+V121_N  = * - v121_map
+v121_alto:  .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+v121_placa: .byte $21, $21, $31, $41, $41, $61, $71, $71, $71, $81
 ; ---- 113: el 53 (Supervision, los «Super 8-in-1»; mapper_sv53.v): 32 KiB de menú y juegos de 128 KiB. El menú va al
 ; lanzar al 0x20000 de la SRAM PRG y se queda; el juego elegido, entero, al 0x00000. En $5FE9, el juego que falta; en la
 ; entrada 0 de la tabla, el que hay. mj_p176 = $80. El submapper 1 no lo mira la FPGA (es para EmuDrive).
@@ -119,13 +168,22 @@ s53_carga:
 jy_carga:
         lda     ob_inf
         and     #$1F
-        cmp     #16                     ; 16 = un juego grande: su bloque entero (512 KiB de PRG, 256 KiB de CHR), para que no
-        bne     :+                      ; pare jugando
+        ldx     mj_p176
+        dex
+        beq     @jy
+        tax                             ; 121: 2^n
+        lda     #1
+@pot:   dex
+        bmi     @n
+        asl
+        bne     @pot
+@jy:    cmp     #16                     ; 16 = un juego grande: su bloque entero (512 KiB de PRG, 256 KiB de CHR), para que no
+        bne     @n                      ; pare jugando
         lda     #64
         ldx     ob_lado
-        beq     :+
+        beq     @n
         lsr
-:       sta     ob_n
+@n:     sta     ob_n
         lda     #0                      ; la primera página: & -n
         sec
         sbc     ob_n
@@ -157,9 +215,13 @@ jy_carga:
         iny
         cpy     #4
         bne     @d
-        lda     mj_prg16                ; & (páginas - 1)
+        lda     #255                    ; & (páginas - 1); con más de 1 MiB (el Pegasus, 1280 KiB), todos
+        ldx     mj_prg16
+        cpx     #65
+        bcs     :+
+        txa
         asl
-        ldx     ob_lado
+:       ldx     ob_lado
         beq     :+
         lda     mj_chr8
 :       cmp     #255                    ; (255 = 2 MiB de CHR: unif.s)

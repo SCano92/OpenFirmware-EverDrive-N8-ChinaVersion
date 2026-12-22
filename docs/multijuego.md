@@ -348,3 +348,31 @@ Son multijuegos de las consolas VT02/VT03 (una NES en un chip): el programa y lo
 - **ROM que admite:** `.nes` del mapper 53 de 1056 o 2080 KiB con el menú delante. Los volcados con el menú detrás, no.
 - **Pruebas.** `tb_sv53`; en EmuDrive con el OS de verdad y la microSD «real», los 16 juegos: menos de 1 s al abrir la ROM y
   1,5 s al elegir cada uno, sin paradas jugando.
+
+## 121.RBF: los medianos con cabecera de MMC3 y parecidos (1.3.0.71)
+
+Hasta 2 MiB de PRG y 2 MiB de CHR, con las dos cachés de hueco fijo del 119 (`mapper_varios_cache.v`). El OS lo lanza con el
+número 256 y dice la placa en el submapper (reg 141, bits 7-4):
+
+| Submapper | Placa | Probado con |
+| --- | --- | --- |
+| 2 | 45 (GA23C) con más de 512 KiB de CHR | Famicom Yarou 54, Super HIK 8-in-1 [b2] |
+| 3 | 126 | PowerJoy 84-in-1 |
+| 4 y 5 | 215 (UNL-8237 y 8237A) | Golden Card 6-in-1 |
+| 6 | 46 | Rumble Station 15-in-1 |
+| 7 | 104 | Pegasus 5-in-1 |
+| 8 | 289 (BMC-60311C) | 17-in-1 |
+
+- **La carga.** `c_info` = {1 = CHR, 0000, n}: el OS carga 2^n páginas alineadas; n sale del tamaño del juego según los
+  registros de fuera. Con el 45 a medio escribir (sus cuatro escrituras seguidas), lo mínimo: si no, el menú del Super HIK
+  cargaba 512 KiB de más.
+- **Cabeceras equivocadas** (`v121_busca`, `mjo_validar`), solo con más de 512 KiB: 217 -> 215, 7 y 71 -> 104, 0 con 1 MiB de PRG
+  y sin CHR -> 45 con 2 MiB de CHR, y 220 con 2 MiB -> OneBus (118.RBF: «Street Dance + Hit Mouse»).
+- **El recorte del 114** (CHR del 45 a 512 KiB) no se aplica aquí: con él, los juegos de la mitad de arriba salían con los
+  gráficos de otro (Famicom Yarou 54, juego 20).
+- El Super HIK [b1] es un volcado malo (los bloques de CHR desordenados): usar el [b2].
+- **TMNT Return to New York (117.RBF)** se quedaba en negro con la PRG-RAM a $FF: `c5_ram_cero` la pone a cero al lanzarlo, si
+  toda ella está a $FF.
+- **Sin save states**, como los demás multijuegos con caché.
+- **Pruebas.** `tb_varios`; en EmuDrive con el OS de verdad y la microSD «real»: arrancan las diez, los 54 juegos del Yarou y
+  una muestra de las otras; 0,4 a 4,6 s al lanzar y sin paradas jugando.

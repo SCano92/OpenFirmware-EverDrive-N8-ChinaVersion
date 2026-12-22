@@ -79,7 +79,7 @@ l_cram:     .res 1              ; reg 133 con CHR-RAM: $80 | máscara de bancos 
 l_cfg:      .res 1
 l_trainer:  .res 1
 l_grande:   .res 1              ; ROM grande: el RBF del multijuego (mj_ovl.s): 112 (mapper 228), 111 (268), 117 (MMC5 con más
-                                ; de 512 KiB de PRG o de CHR, con la caché de bancos), 113 (63), 114 (45), 115 (176), 116 (162), 118 (256) o 119 (90); si no, 0
+                                ; de 512 KiB de PRG o de CHR, con la caché de bancos), 113 (63), 114 (45), 115 (176), 116 (162), 118 (256), 119 (90) o 121 (varios); si no, 0
 l_prg_hi:   .res 1              ; NES 2.0: bits 11-8 del número de bancos de 16 KiB de PRG (byte 9, nibble bajo; solo multijuego)
 l_fds:      .res 1              ; 1 = se lanza un disco FDS (fds_ovl.s)
 l_ent:      .res 5              ; sector e índice de la entrada de la ROM en su carpeta
@@ -275,7 +275,7 @@ lanzar:
         lda     #112
         bne     @t
 @s256:  lda     sector+256,x
-@t:     ldx     l_grande                ; multijuego: los RBF del 111 al 119 (no están en MAPROUT)
+@t:     ldx     l_grande                ; multijuego: los RBF del 111 al 121 (no están en MAPROUT)
         beq     :+
         txa
 :       sta     l_rbf

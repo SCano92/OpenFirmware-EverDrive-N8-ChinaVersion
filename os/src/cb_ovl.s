@@ -610,7 +610,48 @@ t_pc:    .byte  " pc=", 0
 ; no cargan otra ranura.) Lo llama c5_inicial5 (mj_ovl.s) por mj_cb con mj_cbf = 2. Ver mj_ovl.s («117: el perfil»).
 PERFIL    = $6278
 PF_GUARDA = 24
+; 117 (1.3.0.71): la PRG-RAM de una partida recién creada (los 8 KiB a $FF), a ceros, como la dan los emuladores: el «TMNT
+; Return to New York» se queda en negro con $FF. Desde la zona de trabajo: el overlay está en la misma ventana de $6000.
+RAM_RUT = $D600
+c5_ram_cero:
+        ldx     #(RAM_FIN - ram_ini - 1)
+:       lda     ram_ini,x
+        sta     RAM_RUT,x
+        dex
+        bpl     :-
+        jmp     RAM_RUT
+ram_ini:
+        lda     #129                    ; el banco 0
+        sta     REG_SEL
+        ldy     #0
+        sty     REG_DAT
+        sty     pp
+        lda     #$60
+        sta     pp+1
+:       lda     (pp),y
+        cmp     #$FF
+        bne     :++
+        iny
+        bne     :-
+        inc     pp+1
+        bpl     :-
+        lda     #$60
+        sta     pp+1
+        tya
+:       sta     (pp),y
+        iny
+        bne     :-
+        inc     pp+1
+        bpl     :-
+:       lda     #8                      ; el del OS
+        sta     REG_DAT
+        lda     #0
+        sta     REG_SEL
+        rts
+RAM_FIN:
+
 c5_perfil_abrir:
+        jsr     c5_ram_cero
         lda     #0
         sta     PERFIL
         sta     pt_eep
@@ -1050,6 +1091,8 @@ fk_tam: .byte 0, 16, 8, 1, 2, 0, 0, 0
 ;   112: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
 ;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
 ;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
+;   121: el 45 de más de 512 KiB de CHR (con 1 MiB de PRG), el 46, el 104, el 126, el 215 y el 289, hasta 2 + 2 MiB, con
+;   dos cachés (mapper_varios_cache.v)
 ;   118: el 256 (NES 2.0 o UNIF OneBus), de 1 a 8 MiB, con dos cachés (PRG y CHR)
 ;   119: el 90 (UNIF TEK90, el 45-in-1 JY-120A) de más de 512 KiB, de hasta 2 MiB de PRG y 2 MiB de CHR, con dos cachés
 ;   113: también el 53 (Supervision, los «Super 8-in-1»), de 1056 o 2080 KiB
@@ -1058,43 +1101,69 @@ mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
         beq     :+
 @tam0:  jmp     @tam
-:       ldx     #118                    ; el 256 (OneBus): 1, 2, 4 u 8 MiB justos y sin CHR aparte
+:       jsr     v121_busca              ; los del 121.RBF, también con la cabecera equivocada de algunos volcados
+        bmi     @no121
+        lda     l_prg_hi
+        bne     @no121
         lda     l_mapper
+        bne     :+
+        ldy     l_prg16                 ; «0» de 1 MiB (el Super HIK 8-in-1 [b2]): es un 45, con 2 MiB de CHR detrás
+        cpy     #64
+        bne     @no121
+        ldy     l_chr8
+        bne     @no121
+        dec     l_chr8                  ; 255
+:       cmp     #45                     ; el 45 de menos CHR o de 2 MiB de PRG (el Mario Party), al 114
+        bne     @g121
+        ldy     l_prg16
+        cpy     #65
+        bcs     @no121
+        ldy     l_chr8
+        cpy     #65
+        bcc     @no121
+@g121:  ldx     #121
+        bne     @g0
+@no121: ldx     #118                    ; el 256 (OneBus): 1, 2, 4 u 8 MiB justos y sin CHR aparte
+        lda     l_mapper
+        cmp     #220                    ; (el «Street Dance + Hit Mouse» viene con el 220)
+        beq     @s220
+        cmp     #0
         bne     @no256
         lda     l_n20
         and     #$0F
         cmp     #1
-        bne     @tam0
-        lda     l_chr8
-        bne     @tam0
+        bne     @tam1
+@s220:  lda     l_chr8
+        bne     @tam1
         lda     l_prg_hi
         beq     @peq
         cmp     #3
-        bcs     @tam0
+        bcs     @tam1
         lda     l_prg16
-        bne     @tam0
+        bne     @tam1
         beq     @g0
 @peq:   lda     l_prg16
         cmp     #64
         beq     @g0
         cmp     #128
-        bne     @tam0
+        bne     @tam1
 @g0:    jmp     @g
+@tam1:  jmp     @tam
 @no256: cmp     #90                     ; el 90 (J.Y. Company): PRG y CHR de 512 KiB, 1 o 2 MiB (255 = 2 MiB de CHR)
         bne     @no90
         inx                             ; 119
         lda     l_n20
         and     #$0F
         ora     l_prg_hi
-        bne     @tam0
+        bne     @tam1
         lda     l_prg16
         jsr     @pot
-        bne     @tam0
+        bne     @tam1
         lda     l_chr8
         cmp     #255
         beq     @g0
         jsr     @pot
-        bne     @tam0
+        bne     @tam1
         beq     @g0
 @pot:   cmp     #32                     ; Z = 1 si A es 32, 64 o 128
         beq     :+

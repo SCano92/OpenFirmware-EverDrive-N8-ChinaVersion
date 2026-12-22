@@ -174,19 +174,21 @@ mjo_inicial:
         sta     c176_b
         lda     l_chr8
         sta     m45_chr8
-        lda     l_chr8                  ; 114 (el 45): CHR de hasta 1 MiB; el 114.RBF ve 512 KiB: se copian esos y la
-        ldx     l_mapper                ; máscara de CHR es la de 512 KiB (como en la ROM convertida)
-        cpx     #45
+        ldx     l_grande
+        ldy     l_mapper                ; 114 (el 45): CHR de hasta 1 MiB; el 114.RBF ve 512 KiB: se copian esos y la
+        cpy     #45                     ; máscara de CHR es la de 512 KiB (como en la ROM convertida). En el 121, entera
         bne     :+
         cmp     #65
         bcc     :+
+        cpx     #118
+        bcs     :+
         inc     mj_alta
         lda     #64
         sta     l_chr8
 :       sta     mj_chr8
-        lda     l_mapper
-        cmp     #90                     ; el 90 grande (119.RBF) y el 53 (113.RBF) van por el camino del 256 (ob_inicial)
-        beq     @z
+        tya
+        cpx     #118                    ; los del 118, 119 y 121 y el 53 (113.RBF) van por el camino del 256 (ob_inicial)
+        bcs     @z
         cmp     #53
         bne     :+
 @z:     lda     #0
@@ -1812,8 +1814,7 @@ mjo_recargar:
         dex
         bpl     @s
         lda     mj_mapper
-        sta     T_STUB + (st_map - stub)
-        lda     mj_mapper               ; el 228 (112.RBF): la escritura que eligió el banco; los demás no la
+        sta     T_STUB + (st_map - stub) ; (A = mj_mapper) el 228 (112.RBF): la escritura que eligió el banco; los demás no la
         cmp     #228                    ; necesitan (se queda el BIT $0000 de la plantilla)
         bne     @ctrl
         lda     mj_ven+1

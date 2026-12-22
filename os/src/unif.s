@@ -354,12 +354,15 @@ fin:    lda     u_hay
         lda     u_p16
         cmp     #33
         bcc     @cab
-@s90:   lda     u_map+1
+@s90:   lda     u_map+1                 ; (bits 7-4: submapper)
+        and     #$0F
         bne     @mg
         lda     u_map
         cmp     #90
         beq     @cab
         cmp     #176
+        beq     @cab
+        cmp     #215
         beq     @cab
 @mg:    jmp     muy_grande
 @cab:
