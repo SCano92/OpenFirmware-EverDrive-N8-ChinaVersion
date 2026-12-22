@@ -2,7 +2,7 @@
 //   - submapper 3 (Super Mario 160-in-1): $5xx5 = bits altos de la base PRG, modo 0 con máscara de 8 bits
 //     (encendido: $C000/$E000 = bancos $FE/$FF), $5xx0 bit 7 y $5xx4/$5xx6 sin efecto en la base;
 //   - la tabla (regs 145/146) lleva cada banco de 8 KiB al hueco de su página de 16 KiB;
-//   - una ventana con su página fuera para al juego en la siguiente lectura de la ROM ($6C $FC $FF), página en $5FF9;
+//   - una ventana con su página fuera para al juego en la siguiente lectura de la ROM (JMP ($6C6C)), página en $5FF9;
 //   - lanzador en la RAM: la escritura de $5FF1 (registro del FK23C, fuera de $8000-$FFFF) seguida de un opcode en la
 //     RAM apunta la vuelta a la RAM (c_ram5);
 //   - submapper 0: la base como en mapper_fk23c.v ($5xx0 bit 3 = bit 7 de la base); RESET vuelve todo al encendido.
@@ -26,14 +26,19 @@ module tb_cache176;
             cpu_read(pc);
             check(last_cpu_d === 8'h6C, msg);
             cpu_read(pc + 1);
-            check(last_cpu_d === 8'hFC, "parada: $FC");
+            check(last_cpu_d === 8'h6C, "parada: segundo $6C");
             cpu_read(pc + 2);
-            check(last_cpu_d === 8'hFF, "parada: $FF");
-            check(dut.os_mode == 1, "parada: modo OS tras el JMP ($FFFC)");
+            check(last_cpu_d === 8'h6C, "parada: tercer $6C");
+            cpu_read(16'h6C6C);
+            check(last_cpu_d === 8'h00, "parada: puntero bajo");
+            cpu_read(16'h6C6D);
+            check(last_cpu_d === 8'h80, "parada: puntero alto");
+            check(dut.os_mode == 1, "parada: modo OS tras el JMP ($6C6C)");
         end
     endtask
 
     reg [3:0] sub;
+    integer i;
     task arrancar;
         begin start_game12(12'd176, sub, 5'd31, 8'd0, 8'h80); end
     endtask
@@ -140,6 +145,94 @@ module tb_cache176;
         expect_prg(16'h8010, 19'h08010, "sub 0: $8000 = banco $100 -> hueco 2");
         expect_prg(16'hE010, 19'h1A010, "sub 0: $E000 = banco $13F -> hueco 6");
         check(dut.os_mode == 0, "sub 0: sin parada");
+
+        // ---- más de 4 MiB (1.3.0.66, FK23CA): el bloque de 4 MiB en los bits 6-5 de la tabla y en $5FFC, y el gancho $5FF4
+        back_to_menu;
+        for (i = 0; i < 256; i = i + 1) tabla(i, 8'h00);
+        tabla(8'h1F, 8'h9F); tabla(8'h00, 8'h80);
+        sub = 4'd0;
+        arrancar;
+        cpu_write(16'h5012, 8'h40);                         // A23: base $200 (bloque 2)
+        parada(16'hE100, "16M: con A23 la página 0 cargada no vale");
+        ventana(1, 8'h00, "16M: página $00");
+        ventana(4, 8'hC0, "16M: $5FFC = 1, bloque 2, modo 0");
+        tabla(8'h00, 8'hC3);                                // página $200 -> hueco 3, bloque 2
+        tabla(8'h1F, 8'hC4);
+        os_reg(8'd144, 8'd0);
+        arrancar;
+        cpu_read(16'h0000);
+        expect_prg(16'h8010, 19'h0C010, "16M: $8000 = página $200 -> hueco 3");
+        expect_prg(16'hE010, 19'h12010, "16M: $E000 -> hueco 4");
+        check(dut.os_mode == 0, "16M: sin parada");
+        // el gancho sin faltas: LDA $2002 / RTS
+        expect_read(16'h5FF4, 8'hzz, 8'hAD, "gancho: LDA");
+        expect_read(16'h5FF5, 8'hzz, 8'h02, "gancho: $02");
+        expect_read(16'h5FF6, 8'hzz, 8'h20, "gancho: $20");
+        expect_read(16'h5FF7, 8'hzz, 8'h60, "gancho: RTS");
+        check(dut.os_mode == 0, "gancho: sin faltas no para");
+        // un lanzador en la RAM: varios registros; la parada, en el gancho, pide lo que falta al final
+        cpu_read(16'h0602);
+        cpu_write(16'h5010, 8'h1A);                         // modo 2, base $80 y A23: página $280
+        cpu_read(16'h0605);
+        check(dut.os.c_rm == 1, "gancho: falta apuntada");
+        cpu_write(16'h5011, 8'h38);                         // página $2B8 & ~7
+        cpu_read(16'h0608);
+        cpu_write(16'h01F0, 8'h06); cpu_write(16'h01EF, 8'h82);   // la pila del JSR
+        expect_read(16'h5FF4, 8'hzz, 8'h6C, "gancho: con falta, $6C");
+        expect_read(16'h5FF5, 8'hzz, 8'hFC, "gancho: $FC");
+        expect_read(16'h5FF6, 8'hzz, 8'hFF, "gancho: $FF");
+        check(dut.os_mode == 1, "gancho: modo OS");
+        ventana(0, 8'h4D, "gancho: pendiente");
+        ventana(1, 8'hB8, "gancho: la página de ahora ($2B8)");
+        ventana(4, 8'hC2, "gancho: bloque 2, modo 2");
+        ventana(5, 8'hF4, "gancho: vuelta a $5FF4 (bajo)");
+        ventana(6, 8'h5F, "gancho: vuelta a $5FF4 (alto, bit 15 = 0)");
+        tabla(8'hB8, 8'hC5); tabla(8'hBF, 8'hC6);
+        os_reg(8'd144, 8'd0);
+        arrancar;
+        expect_read(16'h5FF4, 8'hzz, 8'hAD, "gancho: tras la carga, LDA");
+        expect_prg(16'h8010, 19'h14010, "gancho: página $2B8 -> hueco 5");
+        // una falta que se va sola (un registro de en medio): se olvida
+        cpu_read(16'h0610);
+        cpu_write(16'h5011, 8'h00);
+        cpu_read(16'h0613);
+        check(dut.os.c_rm == 1, "olvido: falta de en medio");
+        cpu_write(16'h5011, 8'h38);
+        cpu_read(16'h0616); cpu_read(16'h0617);
+        check(dut.os.c_rm == 0, "olvido: ya no falta nada");
+        expect_prg(16'h8010, 19'h14010, "olvido: sin parada");
+        check(dut.os_mode == 0, "olvido: sigue en el juego");
+
+        // ---- vuelta de la RAM a la ROM con RTS (la lectura de relleno) con la página de destino fuera
+        cpu_read(16'h0650);
+        cpu_write(16'h5010, 8'h00);                         // modo 0, bloque 2
+        cpu_read(16'h0653);                                 // RTS
+        check(dut.os.c_rm == 1, "RTS: falta apuntada");
+        cpu_write(16'h5011, 8'h40); cpu_read(16'h0656); cpu_read(16'h0657);
+        cpu_read(16'h01EE); cpu_read(16'h01EF); cpu_read(16'h01F0);
+        cpu_read(16'hE152);                                 // el relleno
+        check(last_cpu_d === 8'h6C, "RTS: $6C en el relleno");
+        cpu_read(16'hE153); check(last_cpu_d === 8'h6C, "RTS: el opcode");
+        cpu_read(16'hE154); cpu_read(16'hE155); check(last_cpu_d === 8'h6C, "RTS: los operandos");
+        cpu_read(16'h6C6C); cpu_read(16'h6C6D);
+        check(dut.os_mode == 1, "RTS: modo OS");
+        ventana(5, 8'h53, "RTS: vuelta a $E153 (bajo)");
+        ventana(6, 8'hE1, "RTS: vuelta a $E153 (alto, bit 15 = 1)");
+        ventana(1, 8'h40, "RTS: la página de ahora");
+        tabla(8'h40, 8'hC7); tabla(8'h5F, 8'hC8);
+        os_reg(8'd144, 8'd0);
+        arrancar;
+
+        // ---- JMP ($FFFC) desde la RAM con la página del vector fuera: $8000, parada y vuelta a repetirlo en la RAM
+        cpu_read(16'h0700);
+        cpu_write(16'h5011, 8'h60);
+        cpu_read(16'h0703); cpu_read(16'h0704); cpu_read(16'h0705);
+        cpu_read(16'hFFFC); check(last_cpu_d === 8'h00, "vector: $00");
+        cpu_read(16'hFFFD); check(last_cpu_d === 8'h80, "vector: $80");
+        parada(16'h8000, "vector: parada en $8000");
+        ventana(5, 8'h03, "vector: vuelta a $0703 (bajo)");
+        ventana(6, 8'h07, "vector: vuelta a $0703 (alto, bit 15 = 0)");
+        ventana(1, 8'h60, "vector: la página de ahora");
 
         if (errors == 0) $display("tb_cache176: TODO BIEN");
         else             $display("tb_cache176: %0d FALLOS", errors);

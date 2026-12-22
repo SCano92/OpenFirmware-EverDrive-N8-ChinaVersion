@@ -236,6 +236,7 @@ module n8_top (
     assign      mj_cache = 1'b1;
 `elsif N8_RBF_115
     assign      mj_cache = 1'b1;
+    wire [7:0]  c_info;
 `elsif N8_RBF_116
     assign      mj_cache = 1'b1;
 `else
@@ -275,6 +276,11 @@ module n8_top (
         .c_op(1'b1),                                        // 117.RBF: la parada, solo al empezar una instrucción
 `else
         .c_op(1'b0),
+`endif
+`ifdef N8_RBF_115
+        .c_gan(1'b1), .c_info(c_info),                      // 115.RBF: el gancho de $5FF4 y el bloque y el modo en $5FFC
+`else
+        .c_gan(1'b0), .c_info(8'd0),
 `endif
         .mj_cache(mj_cache), .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref),
         .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog)
@@ -733,7 +739,7 @@ module n8_top (
         .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
 `endif
 `ifdef N8_RBF_115
-    // 115.RBF: el mapper 176 (FK23C, hasta 4 MiB de PRG; submapper 3 = Super Mario 160-in-1) con la caché de bancos.
+    // 115.RBF: el mapper 176 (FK23C, hasta 16 MiB de PRG; submapper 3 = Super Mario 160-in-1) con la caché de bancos.
     // Los registros solo vuelven al encendido con RESET (map_reset) y se congelan en el modo OS.
     wire [26:0] bus_176c;
     mapper_fk23c_cache m176c (
@@ -744,7 +750,7 @@ module n8_top (
         .prg_wr(bus_176c[5]), .chr_en(bus_176c[4]), .chr_wr(bus_176c[3]), .ciram_en(bus_176c[2]),
         .ciram_a10(bus_176c[1]), .irq(bus_176c[0]), .chr_raw(bus_176c[26]),
         .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
-        .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
+        .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_info(c_info), .c_ref(c_ref) );
 `endif
 `ifdef N8_RBF_116
     // 116.RBF: el mapper 162 (FS304, hasta 2 MiB de PRG, CHR-RAM y PRG-RAM con pila) con la caché de bancos.

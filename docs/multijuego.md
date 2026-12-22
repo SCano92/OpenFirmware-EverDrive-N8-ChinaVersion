@@ -265,3 +265,19 @@ Vale para todas las paradas (111 a 117).
 - **El perfil** `tools/multijuego/perfiles/ssf3.json`: jugador 1 (`$3B`), rival (`$3C`; 12 = Akuma) y escenario (`$27`),
   sin `cuando`. En EmuDrive con la microSD «real»: sin perfil, 13 paradas en mitad de 2 combates; con él, una carga de
   0,5 a 1,5 s antes de cada combate y casi ninguna en mitad. Los finales del juego no están medidos.
+
+## 115.RBF: multijuegos FK23C de hasta 16 MiB (1.3.0.66, «23 plus 222-in-1», UNIF BMC-FK23CA)
+
+- **16 MiB.** La página de 16 KiB tiene 10 bits; la tabla de la caché va por los 8 bajos y cada entrada lleva en los bits
+  6-5 el bloque de 4 MiB. En el OS, `c5_pag + 32` es el bloque de cada hueco (`fk_ventana`, `cb_ovl.s`).
+- **El gancho de `$5FF4`.** El lanzador elige los bancos y copia los gráficos desde la RAM, sin ejecutar nada de la ROM: no
+  había dónde parar. `fk_gancho` cambia en la SRAM su espera del VBlank por `JSR $5FF4`; la FPGA sirve ahí `LDA $2002 / RTS`
+  o, si falta una página, la vuelta al OS.
+- **La parada** del 115 es la del 111 (`$6C6C`): el lanzador vuelve con `RTS` de la RAM a la ROM, y la lectura de relleno
+  descolocaba el `$6C $FC $FF`. Sigue en la dirección de la ROM en la que paró; en la RAM, solo si ya había leído algo malo.
+- **La ventana.** `$5FFC` = {1, bloque, 00, modo de PRG}: con el modo se sabe qué trozo ocupa el juego (16 a 256 KiB) y se
+  carga de una sola lectura seguida. El menú se queda en la caché.
+- **Pruebas.** `tb_cache176`; en EmuDrive con el OS de verdad y la microSD «real», 29 juegos de toda la lista: 28 llegan a su
+  pantalla con los gráficos bien, de 2 a 3,5 s al lanzarlos y sin paradas jugando. Contra 2 (el 1) se queda en negro, también
+  sin la caché. El 160-in-1 conserva su arreglo (probado solo con una ROM de prueba que imita su lanzador).
+- El OS 1.3.0.66 y el 115.RBF nuevo van juntos: con el 115 de antes, `$5FFC` y `$5FF4` no son esto.

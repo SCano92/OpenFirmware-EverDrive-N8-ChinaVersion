@@ -26,12 +26,15 @@
 
         .export cb_parche, mj_cbf
         .import mj_mapper, mj_n20, sector, mj_prg16, mj_chr8, c5_pag, c5_i, pf_guarda
+        .import mj_p176, mj_ven, c5_pagina, c5_hueco, c5_mano, c5_bit, c176_n, c176_lo, c176_t, c176_b, m45_mitad
         .import pt_carp, pt_eep, pt_buscar, pt_hallada, pt_col, pt_sect_nueva, crear, pt_tam, pt_clus
         .import clus_a_lba, dir_lba, leer_sector, pt_corto, pt_lfn, pt_len, pt_nom
         .importzp pp, clus, sd_lba, l_mapper, l_n20
         .import fat_spc, l_trainer, l_prg_hi, l_chr8, l_prg16, l_grande
 
 REG_PRG = 128
+REG_C_IDX = 145                 ; FPGA: la tabla de la caché (mj_ovl.s)
+REG_C_VAL = 146
 VENTANA = $4800
 
         .segment "ZEROPAGE"
@@ -45,7 +48,8 @@ cb_n:    .res 1
 cb_modo: .res 1                 ; 0 = comparar, 1 = escribir
 cb_p:    .res 2                 ; cb_pocket: dónde se busca
 cb_x:    .res 1                 ; cb_cluster: el byte alto de X0/X1 ($50 con el submapper 1, $60 con el 0)
-mj_cbf:  .res 1                 ; lo que hace la entrada $7010 (mj_cb): 0 = cb_parche, 2 = c5_perfil_abrir (y vuelve a 0)
+mj_cbf:  .res 1                 ; lo que hace la entrada $7010 (mj_cb): 0 = cb_parche, 2-5 = ver cb_entrada (y vuelve a 0)
+fk_t:    .res 1
 
         .segment "CBOVL"
         ovl_cabecera OVL_CB
@@ -53,12 +57,22 @@ mj_cbf:  .res 1                 ; lo que hace la entrada $7010 (mj_cb): 0 = cb_p
         jmp     mjl_anotar              ; $7013: EDFC/MJLOG.TXT, el registro del 111.RBF
         jmp     mjo_validar             ; $7016: qué RBF juega una ROM grande (1.3.0.64; antes en la ranura $80)
 
-cb_entrada:                             ; mj_cbf: 0 = cb_parche, 2 = c5_perfil_abrir (al lanzar un 117)
-        lda     mj_cbf
+cb_entrada:                             ; mj_cbf: 0 = cb_parche, 2 = c5_perfil_abrir (al lanzar un 117); el 176 (115.RBF):
+        lda     mj_cbf                  ; 3 = c176_parche, 4 = fk_gancho, 5 = fk_ventana
         beq     cb_parche
-        lda     #0
-        sta     mj_cbf
+        ldx     #0
+        stx     mj_cbf
+        cmp     #3
+        bcs     :+
         jmp     c5_perfil_abrir
+:       bne     :+
+        lda     c5_pagina
+        ldx     c5_hueco
+        jmp     c176_parche
+:       cmp     #4
+        bne     :+
+        jmp     fk_gancho
+:       jmp     fk_ventana
 
 ; Con el trozo 0 de un 268 ya en la SRAM: los dos lanzadores conocidos. Otro mapper o nada reconocido: sin cambios.
 cb_parche:
@@ -732,6 +746,219 @@ c5_ultima:                              ; A = la última página de PRG de 8 KiB
         rts
 n_cache: .byte "CACHE      "    ; EDFC/CACHE: los perfiles de la caché del 117 (<juego>.sc5)
 
+; ---------------------------------------------------------------------------------------------------- 115: el 176
+; (desde mj_ovl.s, por mj_cb con mj_cbf = 3; hasta la 1.3.0.65, en la ranura $80)
+; A = página y X = hueco recién copiados (176): el arreglo en memoria del Super Mario 160-in-1. En la página $7F, si la
+; rutina del lanzador está en $E11E (banco $FF) y el hueco de $E613 está libre ($FF): la rutina a $E613 y en $E11E un
+; JMP $E613. En la $FF (banco $1FF, el $E000 con A21), si la $7F se arregló: la rutina a $E613. Los dos sitios caen en el
+; banco de 2 KiB 4 de la página ($2000-$27FF).
+P176_RUT  = VENTANA + $011E
+P176_STUB = VENTANA + $0613
+c176_parche:
+        cmp     #$FF
+        bne     :+
+        ldy     mj_p176
+        bne     @si
+        rts
+:       cmp     #$7F
+        bne     @no
+@si:    sta     c5_bit
+        txa                             ; banco de 2 KiB: hueco x 8 + 4
+        asl
+        asl
+        asl
+        ora     #4
+        ldx     #REG_PRG
+        stx     REG_SEL
+        sta     REG_DAT
+        ldy     #32
+@v:     lda     P176_STUB,y             ; el hueco, libre
+        cmp     #$FF
+        bne     @no
+        dey
+        bpl     @v
+        lda     c5_bit
+        bmi     @w                      ; la $FF: solo la copia
+        ldy     #32
+@c:     lda     P176_RUT,y              ; la $7F: la rutina tiene que ser la del 160-in-1
+        cmp     p176_rut,y
+        bne     @no
+        dey
+        bpl     @c
+        lda     #$4C                    ; JMP $E613
+        sta     P176_RUT
+        lda     #<$E613
+        sta     P176_RUT+1
+        lda     #>$E613
+        sta     P176_RUT+2
+        sta     mj_p176                 ; (<> 0)
+@w:     ldy     #32
+@s:     lda     p176_rut,y
+        sta     P176_STUB,y
+        dey
+        bpl     @s
+@no:    rts
+; La rutina $0300 del lanzador (cambia A21, R6 y R7 según $C1)
+p176_rut:
+        .byte   $8A, $48, $A5, $C1, $2A, $2A, $8D, $F5, $5F, $A5, $C1, $0A, $AA, $A9, $06, $8D
+        .byte   $00, $80, $8E, $01, $80, $A9, $07, $8D, $00, $80, $E8, $8E, $01, $80, $68, $AA, $60
+
+; Los multijuegos FK23C que no son el 160-in-1 (1.3.0.66; el «23 plus 222-in-1» de 16 MiB). Su lanzador, en la RAM, elige
+; los bancos y copia 8 KiB de gráficos con un bucle, sin pasar por la ROM: la FPGA no tiene dónde parar. Con la página 31
+; (la del encendido) recién puesta en el hueco 31, busca en ella esa rutina y cambia su espera del VBlank (LDA $2002 /
+; BPL; la pantalla está apagada) por JSR $5FF4 / NOP / NOP: el gancho del 115.RBF (n8_os_iface.v, c_gan), que para si
+; falta algo y, si no, hace el LDA $2002. Si no está, no cambia nada.
+fk_gancho:
+        lda     #0                      ; lo cargado al lanzar es del bloque 0
+        ldx     #31
+:       sta     FK_BLQ,x
+        dex
+        bpl     :-
+        lda     #31 * 8                 ; bancos de 2 KiB del hueco 31
+        sta     fk_t
+@b:     ldx     #REG_PRG
+        stx     REG_SEL
+        lda     fk_t
+        sta     REG_DAT
+        lda     #<VENTANA
+        sta     pp
+        lda     #>VENTANA
+        sta     pp+1
+@p:     ldy     #0
+@c:     lda     (pp),y
+        cmp     fk_firma,y
+        bne     @n
+        iny
+        cpy     #FK_LEN
+        bne     @c
+        ldy     #4
+@w:     lda     fk_nuevo,y
+        sta     (pp),y
+        dey
+        bpl     @w
+@n:     inc     pp
+        bne     @p
+        inc     pp+1
+        lda     pp+1
+        cmp     #>VENTANA + 8
+        bne     @p
+        inc     fk_t
+        bne     @b
+        rts
+fk_firma: .byte $AD, $02, $20, $10, $FB, $A9, $80, $85, $09, $A9, $00, $85, $08
+FK_LEN  = * - fk_firma
+fk_nuevo: .byte $20, $F4, $5F, $EA, $EA
+
+; En cada parada de esos multijuegos: $5FFC (mj_ven+3) = {1, bloque de 4 MiB, 00, modo de PRG}. El modo dice la ventana del
+; juego (c176_n páginas desde c176_lo; 0 en el modo 0, de 512 KiB, y en los que no son un juego: de una en una). La
+; ventana va seguida a los huecos 8-15 (0-15 si es de 16 páginas): mj_ovl.s la copia de una vez (m45_mitad = cuántas; la
+; FAT de una ROM de 16 MiB se recorre una sola vez) y el reloj no la saca; en los demás huecos se queda el menú, al que
+; el lanzador vuelve antes de saltar al juego. c5_pag + 32 = el bloque de la página de cada hueco (bits 6-5, como en la
+; tabla). La tabla va por los 8 bits bajos de la página: no puede haber dos huecos con los mismos (fk_echa).
+FK_BLQ  = c5_pag + 32
+fk_ventana:
+        lda     mj_ven+3
+        and     #7
+        tax
+        lda     fk_tam,x
+        sta     c176_n
+        sta     m45_mitad
+        sec                             ; la primera: página & ~(n - 1)
+        sbc     #1
+        eor     #$FF
+        and     mj_ven
+        sta     c176_lo
+        lda     mj_ven+3
+        and     #$60
+        sta     c176_t
+        lsr                             ; el bloque dentro de la ROM (prg_hi = 1, 2 o 4: 1, 2 o 4 bloques)
+        lsr
+        lsr
+        lsr
+        lsr
+        ldx     mj_prg16+1
+        beq     :+
+        dex
+:       stx     fk_t
+        and     fk_t
+        sta     c176_b
+        ldy     c176_n
+        bne     @v
+        lda     mj_ven                  ; una sola página (c5_meter): fuera la del mismo número de otro bloque
+        jmp     fk_echa
+@v:     lda     #0                      ; el primer hueco
+        cpy     #16
+        beq     :+
+        lda     #8
+:       sta     c5_hueco
+        tax
+@s:     lda     c5_pag,x                ; lo que había en esos huecos, fuera
+        cmp     #$FF
+        beq     :+
+        jsr     fk_fuera
+:       inx
+        dey
+        bne     @s
+        lda     #0
+        sta     fk_t
+@p:     lda     fk_t                    ; y cada página de la ventana, a su hueco
+        clc
+        adc     c176_lo
+        pha
+        jsr     fk_echa
+        lda     fk_t
+        clc
+        adc     c5_hueco
+        tax
+        pla
+        sta     c5_pag,x
+        lda     c176_t
+        sta     FK_BLQ,x
+        txa
+        tay
+        lda     c5_pag,x
+        jsr     fk_ind
+        tya
+        ora     #$80
+        ora     c176_t
+        sta     REG_DAT
+        inc     fk_t
+        lda     fk_t
+        cmp     c176_n
+        bcc     @p
+        rts
+
+; La página A (sus 8 bits bajos), fuera del hueco donde esté
+fk_echa:
+        cmp     #$FF
+        beq     @r                      ; ($FF en c5_pag es un hueco vacío: esa página se vuelve a cargar y ya está)
+        ldx     #31
+@b:     cmp     c5_pag,x
+        beq     fk_fuera
+        dex
+        bpl     @b
+@r:     rts
+; El hueco X, vacío y su página fuera de la tabla. Conserva X e Y.
+fk_fuera:
+        lda     c5_pag,x
+        pha
+        lda     #$FF
+        sta     c5_pag,x
+        pla
+        stx     c5_bit
+        jsr     fk_ind
+        lda     #0
+        sta     REG_DAT
+        ldx     c5_bit
+        rts
+fk_ind: ldx     #REG_C_IDX              ; índice A de la tabla, y el registro de los datos elegido
+        stx     REG_SEL
+        sta     REG_DAT
+        ldx     #REG_C_VAL
+        stx     REG_SEL
+        rts
+fk_tam: .byte 0, 16, 8, 1, 2, 0, 0, 0
+
 ; ---------------------------------------------------------------------------------------------------- mj_validar
 ; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
 ; 512 KiB). Acarreo = 0 y l_grande = el RBF que la juega; acarreo = 1 y A = L_TAM si ninguno.
@@ -758,17 +985,20 @@ mjo_validar:
         ora     l_chr8
         beq     @g
         jmp     @tam
-@m176:  ldx     #115                    ; el 176 (FK23C): CHR-RAM y hasta 256 páginas de 16 KiB (4 MiB), con la caché
+@m176:  ldx     #115                    ; el 176 (FK23C): CHR-RAM y hasta 1024 páginas de 16 KiB (16 MiB), con la caché
         cmp     #176
         bne     @m5
         lda     l_n20
         and     #$0F
         ora     l_chr8
         bne     @tam
-        lda     l_prg_hi                ; 4 MiB justos: prg_hi = 1 y prg16 = 0
+        lda     l_prg_hi                ; 4, 8 o 16 MiB justos: prg_hi = 1, 2 o 4 y prg16 = 0 (8 y 16, desde la 1.3.0.66)
         beq     @g
-        lsr
-        ora     l_prg16
+        cmp     #3
+        beq     @tam
+        cmp     #5
+        bcs     @tam
+        lda     l_prg16
         bne     @tam
         beq     @g
 @m5:    ldx     #117                    ; el MMC5 grande: 117.RBF (páginas de PRG de 8 KiB)

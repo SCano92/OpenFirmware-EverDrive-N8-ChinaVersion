@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 // mapper_fk23c_cache.v — Mapper 176 (Waixing FK23C) con la caché de bancos (115.RBF), para ROM de más de 512 KiB de
-// PRG (hasta 4 MiB), como el «Super Mario 160-in-1 Funny Time». Es mapper_fk23c.v (105.RBF) con:
+// PRG (hasta 16 MiB), como el «Super Mario 160-in-1 Funny Time». Es mapper_fk23c.v (105.RBF) con:
 //   - bancos de 8 KiB de 9 bits (4 MiB) y la caché del 113.RBF (mapper_bmc63.v): páginas de 16 KiB (banco >> 1) en 32
 //     huecos de la SRAM PRG, tabla en una M4K de 256 x 8 que escribe el OS, c_miss / c_miss_a / c_req / bits de uso;
 //   - submapper 3 (JX9003B, NESdev «INES Mapper 176»): registros $5xx0-$5xx7 por A2-A0 (A4 = 1); $5xx5 = bits altos
@@ -8,6 +8,10 @@
 //     $5xx4 sin efecto; $5xx7 = $5xx3. En el modo 0 de PRG la máscara interna es de 8 bits (bancos $FE/$FF fijos al
 //     encender), no de 6. Con otro submapper los registros y la base van como en mapper_fk23c.v;
 //   - el modo OS (congelar) no cambia los registros; solo RESET (rst = map_reset) los vuelve al encendido.
+//   - hasta 16 MiB (1.3.0.66, FK23CA: «23 plus 222-in-1»): la página de 16 KiB tiene 10 bits; la tabla va por los 8 bajos y
+//     cada entrada lleva en los bits 6-5 el bloque de 4 MiB (A23-A22) de su página: si no es el de la ventana, falta. El OS
+//     tiene en la caché un solo bloque a la vez. c_info = {1, bloque de c_req, 00, modo de PRG}: con el modo sabe la
+//     ventana del juego (256 KiB >> (modo - 1), 16 y 32 KiB en los modos 3 y 4).
 // La CHR (RAM) y la IRQ van como en mapper_fk23c.v. docs/cache-bancos.md.
 module mapper_fk23c_cache (
     input  wire [14:0] cpu_a,
@@ -41,7 +45,8 @@ module mapper_fk23c_cache (
     input  wire        c_clrtog,       // cambia para borrar los bits de uso
     output wire        c_miss,         // una ventana con su página fuera de la SRAM
     output wire        c_miss_a,       // la ventana de cpu_a (A14-A13) tiene su página fuera
-    output wire [7:0]  c_req,          // esa página (de 16 KiB)
+    output wire [7:0]  c_req,          // esa página (de 16 KiB), los 8 bits bajos
+    output wire [7:0]  c_info,         // {1, bloque de 4 MiB de esa página, 00, modo de PRG}
     output wire [7:0]  c_ref           // bits de uso: byte cpu_a[1:0] (huecos 0-31)
 );
     // ---------------------------------------------------------------- registers (M2 fall)
@@ -140,7 +145,7 @@ module mapper_fk23c_cache (
     end
 
     // ---------------------------------------------------------------- PRG
-    // banco de 8 KiB: 12 bits; la caché toma los 9 bajos (4 MiB)
+    // banco de 8 KiB: 12 bits; la caché toma los 11 bajos (16 MiB)
     wire [11:0] pB   = sub3 ? {prgmsb, prgbase[6:0], 1'b0} : {prgbase, 1'b0};
     wire [7:0]  pim  = (sub3 && prgmode == 3'd0) ? 8'hFF : (8'h3f >> prgmode);   // máscara interna (modos 0-2)
     wire [11:0] pout = pB & ~{4'd0, pim};
@@ -159,10 +164,10 @@ module mapper_fk23c_cache (
     end
     // bancos lógicos de las cuatro ventanas (modos 5-7: se quedan los de antes). Al encender: 0, 1, $FE, $FF del modo 0
     // (submapper 3; con otro, $3E/$3F: el registro de 6 bits de mapper_fk23c.v)
-    reg [8:0] ps0 = 9'h000, ps1 = 9'h001, ps2 = 9'h0FE, ps3 = 9'h0FF;
+    reg [10:0] ps0 = 11'h000, ps1 = 11'h001, ps2 = 11'h0FE, ps3 = 11'h0FF;
     always @(posedge clk)
         if (prgmode <= 3'd4) begin
-            ps0 <= pc0[8:0]; ps1 <= pc1[8:0]; ps2 <= pc2[8:0]; ps3 <= pc3[8:0];
+            ps0 <= pc0[10:0]; ps1 <= pc1[10:0]; ps2 <= pc2[10:0]; ps3 <= pc3[10:0];
         end
 
     // ------------------------------------------------------------ caché (como mapper_bmc63.v)
@@ -170,39 +175,43 @@ module mapper_fk23c_cache (
     integer k;
     initial for (k = 0; k < 256; k = k + 1) tabla[k] = 8'd0;
     reg [5:0] fis [0:3];               // banco físico de 8 KiB de cada ventana: {hueco, bit 0}
-    reg [7:0] pag [0:3];
+    reg [9:0] pag [0:3];
     reg [3:0] falta = 4'd0;
     reg [31:0] refs = 32'd0;
-    initial for (k = 0; k < 4; k = k + 1) begin fis[k] = 6'd0; pag[k] = 8'd0; end
+    initial for (k = 0; k < 4; k = k + 1) begin fis[k] = 6'd0; pag[k] = 10'd0; end
     reg [2:0] wt_s = 0, wl_s = 0;
     reg [1:0] idx = 0, idx_d = 0;
-    reg [7:0] t_q = 0, pa_d = 0;
+    reg [7:0] t_q = 0;
+    reg [9:0] pa_d = 0;
     reg       lo_d = 0;
-    reg [8:0] bn;
+    reg [10:0] bn;
     always @(*) case (idx)
         2'd0: bn = ps0;
         2'd1: bn = ps1;
         2'd2: bn = ps2;
         default: bn = ps3;
     endcase
+    wire t_ok = t_q[7] && (t_q[6:5] == pa_d[9:8]);
     always @(posedge clk) begin
         wt_s <= {wt_s[1:0], c_wtog};
         wl_s <= {wl_s[1:0], c_clrtog};
         if (wt_s[2] != wt_s[1]) tabla[c_wa] <= c_wd;
         t_q   <= tabla[bn[8:1]];
-        pa_d  <= bn[8:1];
+        pa_d  <= bn[10:1];
         lo_d  <= bn[0];
         idx_d <= idx;
         idx   <= idx + 2'd1;
-        falta[idx_d] <= !t_q[7];
+        falta[idx_d] <= !t_ok;
         pag[idx_d]   <= pa_d;
-        if (t_q[7]) fis[idx_d] <= {t_q[4:0], lo_d};
+        if (t_ok) fis[idx_d] <= {t_q[4:0], lo_d};
         if (wl_s[2] != wl_s[1]) refs <= 32'd0;
-        else if (t_q[7]) refs[t_q[4:0]] <= 1'b1;
+        else if (t_ok) refs[t_q[4:0]] <= 1'b1;
     end
     assign c_miss   = |falta;
     assign c_miss_a = falta[cpu_a[14:13]];
-    assign c_req    = falta[0] ? pag[0] : falta[1] ? pag[1] : falta[2] ? pag[2] : pag[3];
+    wire [9:0] pide = falta[0] ? pag[0] : falta[1] ? pag[1] : falta[2] ? pag[2] : pag[3];
+    assign c_req    = pide[7:0];
+    assign c_info   = {1'b1, pide[9:8], 2'b00, prgmode};
     assign c_ref    = refs[{cpu_a[1:0], 3'b000} +: 8];
     wire [5:0] pbank = fis[cpu_a[14:13]];
 

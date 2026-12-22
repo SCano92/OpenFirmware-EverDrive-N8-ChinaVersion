@@ -49,6 +49,7 @@
         .export mj_ok, mj_mapper, mj_n20
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
         .import l_grande, l_trainer, l_cfg, mj_cb, mj_cbf
+        .export mj_p176, mj_ven, c5_pagina, c5_hueco, c5_mano, c5_bit, c176_n, c176_lo, c176_t, c176_b, m45_mitad
         .export mj_prg16, mj_chr8, c5_pag, c5_i, pf_guarda
         .import pt_buscar, crear, pt_carp, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
         .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
@@ -86,7 +87,7 @@ mj_n20:     .res 1
 mj_p176:    .res 1              ; 115: 1 = la página $7F era la del Super Mario 160-in-1 (arreglo en memoria hecho)
 mj_alta:    .res 1              ; 114: 1 = la cabecera trae más de 512 KiB de CHR (el Mario Party, o un lanzador con R2 en la RAM)
 m45_chr8:   .res 1              ; 114: la CHR de la cabecera (bancos de 8 KiB; con mj_alta, de 65 a 128)
-m45_mitad:  .res 1              ; 114: la mitad de la CHR que está en la SRAM CHR (0 = la de abajo, 1 = la de encima)
+m45_mitad:  .res 1              ; (115: páginas de la ventana que se copia) 114: la mitad de la CHR que está en la SRAM CHR (0 = la de abajo, 1 = la de encima)
 m45_r2:     .res 1              ; 114 (lanzador general): dirección de R2 en la RAM del juego (0 = no se sabe)
 m45_pp:     .res 1              ; 114 (lanzador general): página de la RAM del lanzador (0 = no hay arreglo general)
 c5_pag:     .res 128            ; la página de cada hueco: 63, 162, 176, 0-31 PRG; 117 (MMC5), 0-63 PRG y 64-127 CHR con el
@@ -94,6 +95,8 @@ c5_pag:     .res 128            ; la página de cada hueco: 63, 162, 176, 0-31 P
 c5_mano:    .res 2              ; 117: el siguiente hueco del reloj (PRG, CHR)
 c176_lo:    .res 1              ; 115, el 160-in-1: la primera página de la ventana del juego elegido
 c176_n:     .res 1              ; y cuántas (0 = aún no se sabe: el reloj puede sacar cualquiera)
+c176_t:     .res 1              ; 115, más de 4 MiB: el bloque de 4 MiB que hay en la caché, como va en la tabla (bits 6-5)
+c176_b:     .res 1              ; y su número dentro de la ROM (0 en los demás mappers)
 mj_upd:     .res 2              ; dónde empieza la PRG en el archivo: byte dentro del sector (16 con un .nes; UNIF: unif.s)
 mj_ups:     .res 2              ; y sectores enteros antes (0 con un .nes)
 
@@ -166,6 +169,8 @@ mjo_inicial:
         sta     m45_r2
         sta     m45_pp
         sta     c176_n
+        sta     c176_t
+        sta     c176_b
         lda     l_chr8
         sta     m45_chr8
         lda     l_chr8                  ; 114 (el 45): CHR de hasta 1 MiB; el 114.RBF ve 512 KiB: se copian esos y la
@@ -1032,7 +1037,7 @@ c176_inicial:
         lda     #$9F
         jsr     c5_tabla
         lda     mj_p176
-        beq     @ok
+        beq     @otro
         lda     mj_n20                  ; el 160-in-1 lleva submapper 1 en la cabecera; la FPGA lo juega como el 3
         and     #$0F
         ora     #$30
@@ -1040,61 +1045,25 @@ c176_inicial:
         sta     l_n20
 @ok:    clc
 @f:     rts
+@otro:  lda     #$7F                    ; no es el 160-in-1: la $7F fuera y la 31 (los bancos del encendido) en su hueco, con el
+        jsr     c5_indice               ; gancho en su lanzador si es de los conocidos (fk_gancho, cb_ovl.s; 1.3.0.66)
+        lda     #0
+        jsr     c5_tabla
+        lda     #31
+        sta     c5_pag+31
+        tax
+        jsr     c5_cargar
+        bcs     @f
+        lda     #31
+        jsr     c5_indice
+        lda     #$9F
+        jsr     c5_tabla
+        lda     #4
+        jsr     c5_cb
+        jmp     @ok
 
-; A = página y X = hueco recién copiados (176): el arreglo en memoria del Super Mario 160-in-1. En la página $7F, si la
-; rutina del lanzador está en $E11E (banco $FF) y el hueco de $E613 está libre ($FF): la rutina a $E613 y en $E11E un
-; JMP $E613. En la $FF (banco $1FF, el $E000 con A21), si la $7F se arregló: la rutina a $E613. Los dos sitios caen en el
-; banco de 2 KiB 4 de la página ($2000-$27FF).
-P176_RUT  = VENTANA + $011E
-P176_STUB = VENTANA + $0613
-c176_parche:
-        cmp     #$FF
-        bne     :+
-        ldy     mj_p176
-        bne     @si
-        rts
-:       cmp     #$7F
-        bne     @no
-@si:    sta     c5_bit
-        txa                             ; banco de 2 KiB: hueco x 8 + 4
-        asl
-        asl
-        asl
-        ora     #4
-        ldx     #REG_PRG
-        stx     REG_SEL
-        sta     REG_DAT
-        ldy     #32
-@v:     lda     P176_STUB,y             ; el hueco, libre
-        cmp     #$FF
-        bne     @no
-        dey
-        bpl     @v
-        lda     c5_bit
-        bmi     @w                      ; la $FF: solo la copia
-        ldy     #32
-@c:     lda     P176_RUT,y              ; la $7F: la rutina tiene que ser la del 160-in-1
-        cmp     p176_rut,y
-        bne     @no
-        dey
-        bpl     @c
-        lda     #$4C                    ; JMP $E613
-        sta     P176_RUT
-        lda     #<$E613
-        sta     P176_RUT+1
-        lda     #>$E613
-        sta     P176_RUT+2
-        sta     mj_p176                 ; (<> 0)
-@w:     ldy     #32
-@s:     lda     p176_rut,y
-        sta     P176_STUB,y
-        dey
-        bpl     @s
-@no:    rts
-; La rutina $0300 del lanzador (cambia A21, R6 y R7 según $C1)
-p176_rut:
-        .byte   $8A, $48, $A5, $C1, $2A, $2A, $8D, $F5, $5F, $A5, $C1, $0A, $AA, $A9, $06, $8D
-        .byte   $00, $80, $8E, $01, $80, $A9, $07, $8D, $00, $80, $E8, $8E, $01, $80, $68, $AA, $60
+c5_cb:  sta     mj_cbf                  ; la función A de cb_ovl.s (ranura $81)
+        jmp     mj_cb
 
 ; ---------------------------------------------------------------------------------------------------- 117: caché
 ; A = valor de la tabla, al índice siguiente (el índice avanza solo)
@@ -1150,8 +1119,7 @@ c5_inicial5:
         jsr     c5_ultima
         sta     c5_pag+63
         lda     #2                      ; c5_perfil_abrir (cb_ovl.s, ranura $81; 1.3.0.62): si falla, sin perfil
-        sta     mj_cbf
-        jsr     mj_cb
+        jsr     c5_cb
         ; ---- CHR que cabe: de una vez (en los huecos 0-63)
         lda     mj_chr8
         beq     @prg                    ; CHR-RAM
@@ -1623,7 +1591,8 @@ c5_cargar:
         cpx     #162
         beq     @prg
         cmp     #$80                    ; ¿CHR? (bit 7 de la página; stx no toca los indicadores)
-        bcs     @chr
+        bcc     @prg
+        jmp     @chr
 @prg:   sta     c5_pagina               ; página mod prg16 (el 63: 192 páginas, no es potencia de 2; 4 MiB: 256, todas)
         ldx     mj_mapper               ; el MMC5 (117): páginas de 8 KiB
         cpx     #5
@@ -1636,8 +1605,14 @@ c5_cargar:
         bcs     @mod
 :       jsr     c5_x32                  ; sector = página x 32
         jsr     mj_nada
-        lda     #$40                    ; 16 KiB
-        sta     prg_rest+1
+        lda     m45_mitad               ; 115: páginas seguidas (fk_ventana; 0 = una)
+        bne     :+
+        lda     #1
+:       lsr                             ; x 16 KiB (prg_rest+1 = 0)
+        ror     prg_rest+1
+        lsr
+        ror     prg_rest+1
+        sta     prg_rest+2
         lda     c5_hueco                ; bancos de 2 KiB: hueco x 8
         asl
 @x4:    asl
@@ -1650,17 +1625,29 @@ c5_cargar:
         sta     lz_dst
         lda     #>VENTANA
         sta     lz_dst+1
+        lda     c176_b                  ; el 176 de más de 4 MiB: su bloque (8192 sectores cada uno; 0 en los demás)
+        asl
+        asl
+        asl
+        asl
+        asl
+        adc     mj_salto+1
+        sta     mj_salto+1
         lda     mj_mapper
         cmp     #176
         beq     :+
         jmp     mj_copiar
 :       jsr     mj_copiar               ; el 176: el arreglo del 160-in-1 en la página recién copiada
-        bcs     :+
-        lda     c5_pagina
-        ldx     c5_hueco
-        jsr     c176_parche
-        clc
-:       rts
+        bcs     @cf
+        lda     c5_pagina               ; (solo la $7F y la $FF; c176_parche está en cb_ovl.s, ranura $81, desde la 1.3.0.66)
+        cmp     #$FF
+        beq     @arr
+        cmp     #$7F
+        bne     :+
+@arr:   lda     #3
+        jsr     c5_cb
+:       clc
+@cf:    rts
 @p8:    lda     mj_prg16                ; página mod prg8 (prg16 x 2: hasta 128)
         asl
         sta     mj_n
@@ -1857,9 +1844,14 @@ c5_meter:
         jsr     c5_indice
         lda     c5_hueco
         ora     #$80
+        ora     c176_t
         jsr     c5_tabla
-        lda     c5_pide
         ldx     c5_i
+        lda     c5_k                    ; el 176: el bloque de 4 MiB de la página de cada hueco, en c5_pag + 32 (cb_ovl.s)
+        bne     :+
+        lda     c176_t
+        sta     c5_pag+32,x
+:       lda     c5_pide
         sta     c5_pag,x
 @nada:  clc
 @fin:   rts
@@ -1868,9 +1860,22 @@ c5_meter:
 ; copia los gráficos), la ventana del juego elegido según su descriptor ($0200-$0209 en la RAM guardada: +3 modo,
 ; +4 página de 16 KiB). Se cargan las páginas de la ventana que falten y el reloj ya no las saca: si no, la copia de los
 ; gráficos las echa y el juego para a cargarlas al entrar en cada nivel. Acarreo = 1 si falla.
+; Los demás 176 (1.3.0.66): fk_ventana (cb_ovl.s) saca la ventana del modo y del bloque que da la FPGA en $5FFC.
 c176_ventana:
         lda     mj_p176
-        beq     @sal
+        bne     @160
+        lda     #5
+        jsr     c5_cb
+        clc
+        lda     m45_mitad               ; la ventana entera, con una sola lectura de la tarjeta, a huecos seguidos
+        beq     :+
+        lda     c176_lo
+        ldx     c5_hueco
+        jsr     c5_cargar
+        lda     #0
+        sta     m45_mitad
+:       rts
+@160:
         lda     c176_n
         bne     @sal
         lda     mj_ven+5                ; por donde iba el juego
