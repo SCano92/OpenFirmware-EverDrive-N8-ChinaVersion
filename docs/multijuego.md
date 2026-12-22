@@ -305,3 +305,20 @@ Son multijuegos de las consolas VT02/VT03 (una NES en un chip): el programa y lo
 - **Pruebas.** `tb_onebus`; en EmuDrive con el OS de verdad y la microSD «real», 50 lanzamientos de cada multijuego: todos
   llegan a su pantalla con los gráficos bien, cargan en 0,6 a 4 s y no paran jugando.
 - **En la consola** (dic. 2026): los dos 100-in-1 funcionan.
+
+## 119.RBF: mapper 90 grande, J.Y. Company (1.3.0.68, «45-in-1 JY-120A», UNIF UNL-TEK90)
+
+2 MiB de PRG y 2 MiB de CHR. Los juegos normales del 90 siguen en el 105.RBF.
+
+- **Hueco fijo.** `$D003` elige un bloque de 512 KiB de PRG y otro de 256 KiB de CHR, y ningún juego sale del suyo. Un bloque
+  cabe entero en la SRAM, así que cada página de 8 KiB va siempre al hueco de sus 6 bits bajos y la tabla
+  (`mapper_jy_cache.v`) solo dice de qué bloque es lo que hay: sin reloj ni bits de uso.
+- **La carga** (`jy_carga`, `onebus_ovl.inc`): 32 KiB de PRG y 16 KiB de CHR en los juegos pequeños; en los que usan bancos
+  de CHR de 1 KiB (los cuatro o cinco grandes), el bloque entero, para que no paren jugando.
+- **El número 256.** El OS lo lanza en la FPGA como el 256 y comparte el camino del 118 (vectores, `$5FF8`, `$5FE8-$5FEA`,
+  reg 148). `mj_p176` = 1 dice que es el 90.
+- **UNIF:** la CHR va en su propio bloque del archivo; `c5_pag` 0-7 guarda dónde empieza cada una. Con más de 512 KiB de PRG
+  y CHR solo se admite el 90; 255 bancos de CHR quiere decir 2 MiB.
+- En el menú se lanza con A o B; Derecha e Izquierda cambian de columna.
+- **Pruebas.** `tb_jy_cache`; en EmuDrive con el OS de verdad y la microSD «real», los 45 juegos: arrancan con los gráficos bien,
+  0,5 a 0,8 s los pequeños y 3 a 8 s los grandes, sin paradas jugando. En la consola, pendiente.

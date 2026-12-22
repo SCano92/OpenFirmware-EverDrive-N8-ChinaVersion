@@ -17,7 +17,7 @@
 ;   - sin MAPR o sin PRG0, con PRG1-PRGF o CHR1-CHRF (la ROM partida en varios bloques), o una placa que no está en la
 ;     tabla: A = L_NOINES («No es una ROM válida»), con el sector 0 otra vez en `sector`;
 ;   - PRG que no es múltiplo de 16 KiB o pasa de 4095 bancos, CHR que no es múltiplo de 8 KiB o pasa de 512 KiB, o PRG
-;     de más de 512 KiB con CHR (solo el multijuego con CHR-RAM): A = L_TAM;
+;     de más de 512 KiB con CHR (solo el multijuego con CHR-RAM; el 90, hasta 2 MiB de cada): A = L_TAM;
 ;   - error de la tarjeta: A = L_SD.
 
         .setcpu "6502"
@@ -259,8 +259,14 @@ fin:    lda     u_hay
         and     #$1F
         bne     muy_grande
         lda     u_cl+2                  ; u_c8 = u_cl >> 13 (como mucho 64)
-        cmp     #9
-        bcs     :+
+        cmp     #$20
+        bne     @c2
+        ldx     u_cl+1                  ; 2 MiB justos: 255 (solo el 90)
+        bne     :+
+        lda     #255
+        sta     u_c8
+        bne     @chr_ok
+@c2:    bcs     :+
         asl
         asl
         asl
@@ -273,17 +279,9 @@ fin:    lda     u_hay
         lsr
         ora     u_c8
         sta     u_c8
-        cmp     #65
-        bcc     @chr_ok
+        bne     @chr_ok
 :       jmp     muy_grande
 @chr_ok:
-        lda     u_c8
-        beq     @placa
-        lda     u_p16+1
-        bne     :-
-        lda     u_p16
-        cmp     #33
-        bcs     :-
         ; ---- la placa: sin el prefijo NES-, UNL-, HVC-, BTL- o BMC-
 @placa: ldy     #0
         lda     u_nom+3
@@ -347,6 +345,22 @@ fin:    lda     u_hay
         iny
         lda     (lz_dst),y
         sta     u_map+1
+        ldx     u_c8                    ; con CHR, más de 512 KiB de PRG o de CHR: solo el 90 (119.RBF)
+        beq     @cab
+        cpx     #65
+        bcs     @s90
+        lda     u_p16+1
+        bne     @s90
+        lda     u_p16
+        cmp     #33
+        bcc     @cab
+@s90:   lda     u_map+1
+        bne     @mg
+        lda     u_map
+        cmp     #90
+        beq     @cab
+@mg:    jmp     muy_grande
+@cab:
         ; ---- dónde empiezan los datos: sector (u_pos >> 9) y byte dentro de él
         ldx     #u_pp - u_t
         jsr     u_sitio

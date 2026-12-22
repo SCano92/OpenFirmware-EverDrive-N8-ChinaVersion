@@ -28,7 +28,7 @@
 ; Desde la 1.3.0.43 el MMC5 grande va al 117.RBF (CACHE = 2): la PRG en páginas de 8 KiB (64 huecos), y el contenido de la
 ; caché se guarda en EDFC/CACHE/<juego>.sc5 (hasta la 1.3.0.43, en EDFC/SAVE) para empezar con él la vez siguiente
 ; (c5_inicial5, c5_perfil_abrir/grabar).
-; mj_validar (desde leer_cabecera; en cb_ovl.s, ranura $81, desde la 1.3.0.64) dice qué RBF juega una ROM grande: del 111 al 118 (l_grande), o L_TAM.
+; mj_validar (desde leer_cabecera; en cb_ovl.s, ranura $81, desde la 1.3.0.64) dice qué RBF juega una ROM grande: del 111 al 119 (l_grande), o L_TAM.
 ;
 ; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
 ; 160-in-1 (submapper 3, JX9003B) copia sus gráficos desde un lanzador en la RAM que cambia de banco (rutina $0300) y lee
@@ -185,7 +185,10 @@ mjo_inicial:
         sta     l_chr8
 :       sta     mj_chr8
         lda     l_mapper
-        sta     mj_mapper
+        cmp     #90                     ; el 90 grande (119.RBF) va por el camino del 256 (jy_inicial)
+        bne     :+
+        lda     #0
+:       sta     mj_mapper
         lda     l_n20
         sta     mj_n20
         lda     #1
@@ -923,11 +926,9 @@ c5_inicial:
 :       cmp     #176                    ; el 63 y el 176: solo PRG (aparte)
         bne     :+
         jmp     c176_inicial
-:       cmp     #63
-        beq     :+
-        cmp     #162                    ; el 162: como el 63 (páginas 0-31; el encendido es el banco 2, páginas 4-5)
-        bne     c5_inicial5
-:       jmp     c63_inicial
+:       cmp     #5
+        beq     c5_inicial5
+        jmp     c63_inicial             ; el 63 y el 162 (páginas 0-31; el encendido del 162 es el banco 2, páginas 4-5)
 
 ; ---- 117.RBF (el MMC5 de más de 512 KiB de PRG o de CHR): páginas de PRG de 8 KiB (64 huecos) y de CHR de 8 KiB (64).
 ; c5_pag: 0-63 = la página de PRG de cada hueco, 64-127 = la de CHR con el bit 7 ($FF = ninguna). Sin perfil, la PRG
@@ -1537,16 +1538,14 @@ c5_falta:
         bpl     @r
         ldy     #0                      ; Y = 0 PRG, 1 CHR (el 63 y el 176: siempre PRG)
         lda     mj_mapper
-        cmp     #63
-        beq     @prg
         cmp     #176
         bne     :+
         jsr     c176_ventana            ; el 160-in-1: la ventana del juego, al lanzarlo
         bcs     @fin
         ldy     #0
         beq     @prg
-:       cmp     #162                    ; el 162: también siempre PRG
-        beq     @prg
+:       cmp     #5                      ; el 63 y el 162: también siempre PRG
+        bne     @prg
         lda     mj_ven
         bpl     @prg
         iny

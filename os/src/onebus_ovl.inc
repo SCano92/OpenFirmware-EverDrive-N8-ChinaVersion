@@ -22,9 +22,13 @@ ob_inicial:
         sta     c5_mano
         sta     c5_mano+1
         sta     c5_bit
+        sta     mj_p176
         jsr     @cero                   ; (lado 0)
         lda     #1
         jsr     @cero
+        lda     l_grande
+        cmp     #119
+        beq     jy_inicial
         lda     #32                     ; el reg 132 tapa lo que cabe en la SRAM (el 118 no lo usa)
         sta     l_prg16
         rts
@@ -37,6 +41,100 @@ ob_inicial:
         iny
         bne     :-
         rts
+; ---- 119: el 90 (J.Y. Company, mapper_jy_cache.v) de hasta 2 + 2 MiB, por el mismo camino que el 256. Cada página tiene su
+; hueco fijo (sus 6 bits bajos) y la tabla guarda sus bits 7-6: ni reloj ni bits de uso. $5FEA dice cuántas se cargan
+; juntas. c5_pag + 0-3 = dónde empieza la PRG en el archivo (como mj_upd y mj_ups) y + 4-7, la CHR. mj_p176 = 1.
+jy_inicial:
+        inc     mj_p176
+        ldx     #3
+@p:     lda     mj_upd,x
+        sta     c5_pag,x
+        sta     c5_pag+4,x
+        dex
+        bpl     @p
+        lda     u_es
+        beq     @nes
+        lda     u_cd
+        sta     c5_pag+4
+        lda     u_cd+1
+        sta     c5_pag+5
+        lda     u_cs
+        sta     c5_pag+6
+        lda     u_cs+1
+        sta     c5_pag+7
+        jmp     @tam
+@nes:   lda     mj_prg16                ; la CHR de un .nes, tras la PRG: prg16 x 32 sectores
+        ldx     #5
+:       asl
+        rol     c5_pag+7
+        dex
+        bne     :-
+        sta     c5_pag+6
+@tam:   lda     #32
+        sta     l_prg16
+        lda     #64                     ; reg 133: CHR-ROM
+        sta     l_chr8
+        lda     #0                      ; para la FPGA (y para mj_ovl.s), el 256
+        sta     l_mapper
+        sta     mj_mapper
+        lda     #1
+        sta     l_n20
+        sta     mj_n20
+        rts
+jy_carga:
+        lda     ob_inf
+        and     #$1F
+        cmp     #16                     ; 16 = un juego grande: su bloque entero (512 KiB de PRG, 256 KiB de CHR), para que no
+        bne     :+                      ; pare jugando
+        lda     #64
+        ldx     ob_lado
+        beq     :+
+        lsr
+:       sta     ob_n
+        lda     #0                      ; la primera página: & -n
+        sec
+        sbc     ob_n
+        and     OB_PAG
+        sta     ob_pl
+        and     #63
+        sta     ob_h
+        jsr     fk_ind                  ; la tabla: ob_n entradas seguidas
+        lda     #0
+        ldy     #2
+        ldx     ob_pl
+        stx     ob_i
+:       asl     ob_i
+        rol
+        dey
+        bne     :-
+        ora     #$80
+        ldy     ob_n
+:       sta     REG_DAT
+        dey
+        bne     :-
+        lda     ob_lado                 ; de qué parte del archivo
+        asl
+        asl
+        tax
+@d:     lda     c5_pag,x
+        sta     mj_upd,y
+        inx
+        iny
+        cpy     #4
+        bne     @d
+        lda     mj_prg16                ; & (páginas - 1)
+        asl
+        ldx     ob_lado
+        beq     :+
+        lda     mj_chr8
+:       cmp     #255                    ; (255 = 2 MiB de CHR: unif.s)
+        beq     :+
+        sec
+        sbc     #1
+:       and     ob_pl
+        ldx     #0
+        jmp     ob_copia
+
 ob_sel: ldx     #REG_C_LADO
         stx     REG_SEL
         sta     REG_DAT
@@ -73,7 +171,10 @@ ob_carga:
         rol
         sta     ob_lado
         jsr     ob_sel
-        lda     ob_inf                  ; el tamaño: por $410B bits 2-0 o por $201A bits 2-0
+        lda     mj_p176
+        beq     :+
+        jmp     jy_carga
+:       lda     ob_inf                  ; el tamaño: por $410B bits 2-0 o por $201A bits 2-0
         and     #7
         ldx     ob_lado
         beq     :+
@@ -129,22 +230,23 @@ ob_carga:
         sec
         sbc     #1
         and     ob_pl
+        ldx     mj_prg16+1              ; el bloque de 2 MiB: prg_hi = 1 (4 MiB) o 2 (8 MiB): & 1 o & 3
+ob_copia:                               ; A = página en el archivo, X = prg_hi: ob_n páginas al hueco ob_h
         pha
         asl
         asl
         asl
         asl
         sta     mj_salto
+        lda     ob_bloq,x
+        and     ob_inf
+        lsr                             ; bits 6-5 -> x 4096 sectores (bits 5-4 del byte alto)
+        sta     mj_salto+1
         pla
         lsr
         lsr
         lsr
         lsr
-        sta     mj_salto+1
-        ldx     mj_prg16+1              ; el bloque de 2 MiB: prg_hi = 1 (4 MiB) o 2 (8 MiB): & 1 o & 3
-        lda     ob_bloq,x
-        and     ob_inf
-        lsr                             ; bits 6-5 -> x 4096 sectores (bits 5-4 del byte alto)
         ora     mj_salto+1
         sta     mj_salto+1
         jsr     mj_nada

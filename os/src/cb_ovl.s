@@ -33,6 +33,7 @@
         .import mj_ini, mj_upd, mj_ups, mj_salto, mj_n, bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, tz
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp, arch_ini, sd_multi_ini, sd_parar, sd_base
         .importzp lz_dst, lz_bloques
+        .import u_es, u_cd, u_cs
         .import fat_spc, l_trainer, l_prg_hi, l_chr8, l_prg16, l_grande
 
 REG_PRG = 128
@@ -985,6 +986,7 @@ fk_tam: .byte 0, 16, 8, 1, 2, 0, 0, 0
 ;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
 ;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
 ;   118: el 256 (NES 2.0 o UNIF OneBus), de 1 a 8 MiB, con dos cachés (PRG y CHR)
+;   119: el 90 (UNIF TEK90, el 45-in-1 JY-120A) de más de 512 KiB, de hasta 2 MiB de PRG y 2 MiB de CHR, con dos cachés
 ;   113: el 63, 115: el 176 (FK23C) y 116: el 162 (FS304), con CHR-RAM y la caché de bancos
 mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
@@ -1012,7 +1014,29 @@ mjo_validar:
         cmp     #128
         bne     @tam0
 @g0:    jmp     @g
-@no256:
+@no256: cmp     #90                     ; el 90 (J.Y. Company): PRG y CHR de 512 KiB, 1 o 2 MiB (255 = 2 MiB de CHR)
+        bne     @no90
+        inx                             ; 119
+        lda     l_n20
+        and     #$0F
+        ora     l_prg_hi
+        bne     @tam0
+        lda     l_prg16
+        jsr     @pot
+        bne     @tam0
+        lda     l_chr8
+        cmp     #255
+        beq     @g0
+        jsr     @pot
+        bne     @tam0
+        beq     @g0
+@pot:   cmp     #32                     ; Z = 1 si A es 32, 64 o 128
+        beq     :+
+        cmp     #64
+        beq     :+
+        cmp     #128
+:       rts
+@no90:
         ldx     #113                    ; el 63 (Powerful 250-in-1): hasta 255 páginas de 16 KiB, CHR-RAM, con la caché
         lda     l_mapper
         cmp     #63
