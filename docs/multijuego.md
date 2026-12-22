@@ -303,4 +303,5 @@ Son multijuegos de las consolas VT02/VT03 (una NES en un chip): el programa y lo
 - El OS 1.3.0.67 y el 118.RBF van juntos. `mj_copiar`, `mj_tz` y `mj_nada` están en `mj_copia.inc`, que incluyen las dos
   ranuras de overlay.
 - **Pruebas.** `tb_onebus`; en EmuDrive con el OS de verdad y la microSD «real», 50 lanzamientos de cada multijuego: todos
-  llegan a su pantalla con los gráficos bien, cargan en 0,6 a 4 s y no paran jugando. En la consola, pendiente.
+  llegan a su pantalla con los gráficos bien, cargan en 0,6 a 4 s y no paran jugando.
+- **En la consola** (dic. 2026): los dos 100-in-1 funcionan.
