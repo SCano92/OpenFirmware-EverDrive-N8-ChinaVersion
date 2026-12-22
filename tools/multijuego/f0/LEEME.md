@@ -11,11 +11,11 @@ comprueba en la consola antes de hacer el mapper de verdad.
 | Pieza | Qué hace |
 |---|---|
 | `hdl/rtl/n8_os_iface.v` (vuelta suave) | con `vs_on`, escribir en `$5FF0` vuelve al modo OS: `$5A` al acabar la escritura; `$A5` después de contestar las tres lecturas siguientes de `$8000-$FFFF` con `JMP ($FFFC)` (`$6C $FC $FF`) |
-| `hdl/rtl/n8_top.v` | `N8_RBF_110`: el 110.RBF, solo el NROM y la vuelta suave, activa con el mapper 766 (NES 2.0, sin juegos) |
+| `hdl/rtl/n8_top.v` | `N8_RBF_112`: el 112.RBF, solo el NROM y la vuelta suave, activa con el mapper 766 (NES 2.0, sin juegos) |
 | `hdl/sim/tb_vuelta.v` | testbench (`make -C hdl sim`) |
-| `os/src/lanzar.s` | el mapper 766 va al 110.RBF (no está en MAPROUT) |
+| `os/src/lanzar.s` | el mapper 766 va al 112.RBF (no está en MAPROUT) |
 | `rom_f0.s`, `rom_f0.cfg` | la ROM de la prueba, `F0-VUELTA.nes` (`ca65` + `ld65`) |
-| `simular_f0.py` | la ROM con un modelo del 110.RBF y la imagen del OS: con A y con B la CPU entra en `reset` del OS |
+| `simular_f0.py` | la ROM con un modelo del 112.RBF y la imagen del OS: con A y con B la CPU entra en `reset` del OS |
 
 ## En la consola
 

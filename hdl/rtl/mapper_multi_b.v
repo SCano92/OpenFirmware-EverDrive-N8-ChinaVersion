@@ -38,7 +38,7 @@ module mapper_multi_b (
     output wire        ciram_en,
     output wire        ciram_a10,
     output wire        irq,
-    output wire [2:0]  prg_hi      // trozo de 512 KiB de la lectura (110.RBF, multijuego): 228 = el chip (3 = 2)
+    output wire [2:0]  prg_hi      // trozo de 512 KiB de la lectura (112.RBF, multijuego): 228 = el chip (3 = 2)
 );
 
     wire M41 = (map_id == 8'd41), M46 = (map_id == 8'd46), M228 = (map_id == 8'd228);

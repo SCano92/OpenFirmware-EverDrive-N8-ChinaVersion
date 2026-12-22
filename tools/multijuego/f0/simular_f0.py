@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""simular_f0.py ROM.nes OS.BIN — Prueba en el PC de la ROM de la prueba F0 con un modelo del 110.RBF.
+"""simular_f0.py ROM.nes OS.BIN — Prueba en el PC de la ROM de la prueba F0 con un modelo del 112.RBF.
 
 Modelo del bus: CPU 6502 de tools/bios (un acceso por lectura o escritura, sin lecturas fantasma), RAM, PPU mínima,
 mando 1, SRAM PRG con la ROM (modo juego, mapper 766) y PRG-RAM con la imagen del OS en 0x18000 (modo OS).
 La vuelta suave sigue a hdl/rtl/n8_os_iface.v: $A5 en $5FF0 = las tres lecturas siguientes de $8000-$FFFF valen
 $6C $FC $FF y después modo OS; $5A = modo OS al acabar la escritura. Comprueba que, con A y con B, la CPU entra en
-`reset` del OS (la dirección de os.lbl) leyendo el vector de la PRG-RAM, y que sin el 110.RBF (un NROM) la ROM
+`reset` del OS (la dirección de os.lbl) leyendo el vector de la PRG-RAM, y que sin el 112.RBF (un NROM) la ROM
 lo detecta (rojo con A, naranja con B).
 """
 import pathlib, sys
@@ -20,8 +20,8 @@ os_reset = imagen[0x7FFC] | imagen[0x7FFD] << 8
 
 
 class Bus:
-    def __init__(self, rbf110, boton):
-        self.rbf110, self.boton = rbf110, boton
+    def __init__(self, rbf112, boton):
+        self.rbf112, self.boton = rbf112, boton
         self.ram = bytearray(0x800)
         self.os_mode = False
         self.vs = 0
@@ -69,7 +69,7 @@ class Bus:
             # el botón queda pulsado a partir de la 3.ª lectura (antes, suelto)
             self.lecturas_pulsado += 1
             self.sr = self.boton if self.lecturas_pulsado > 2 else 0
-        elif a == 0x5FF0 and self.rbf110 and not self.os_mode:
+        elif a == 0x5FF0 and self.rbf112 and not self.os_mode:
             if v == 0xA5:
                 self.vs = 1
             elif v == 0x5A:
@@ -77,9 +77,9 @@ class Bus:
 
 
 fallos = 0
-def caso(nombre, rbf110, boton, esperado):
+def caso(nombre, rbf112, boton, esperado):
     global fallos
-    b = Bus(rbf110, boton)
+    b = Bus(rbf112, boton)
     b.cpu.reset()
     resultado = None
     for _ in range(200000):
@@ -99,9 +99,9 @@ def caso(nombre, rbf110, boton, esperado):
     fallos += not ok
     print(('bien ' if ok else 'FALLO') + f'  {nombre}: {resultado} (esperado {esperado})')
 
-caso('110.RBF, A (desde la ROM)', True, 0x80, 'OS')
-caso('110.RBF, B (desde la RAM)', True, 0x40, 'OS')
-caso('sin 110.RBF, A', False, 0x80, 'ROJO')
-caso('sin 110.RBF, B', False, 0x40, 'NARANJA')
+caso('112.RBF, A (desde la ROM)', True, 0x80, 'OS')
+caso('112.RBF, B (desde la RAM)', True, 0x40, 'OS')
+caso('sin 112.RBF, A', False, 0x80, 'ROJO')
+caso('sin 112.RBF, B', False, 0x40, 'NARANJA')
 print(f'OS reset = ${os_reset:04X}; fallos: {fallos}')
 sys.exit(1 if fallos else 0)

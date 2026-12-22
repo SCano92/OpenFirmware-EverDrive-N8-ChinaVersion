@@ -212,3 +212,23 @@ ir **por niveles**:
 - **1.3.0.62**: `c5_nivel` vuelve a la ranura `$80` (cada parada ya no carga la `$81` y vuelve a cargar la `$80`: 16
   sectores menos) y `c5_perfil_abrir` (solo al lanzar) pasa a la `$81`, por `mj_cb` con `mj_cbf = 2`. En EmuDrive 1.18.5,
   con clústeres de 32 KiB y la microSD «real», una parada de una página de Mega Man 7 dura unos 0,4 s.
+
+## La parada del 117.RBF, solo al empezar una instrucción; Action 52 en el 112.RBF (1.3.0.63)
+
+**El fallo.** En la consola Mega Man 7 se quedaba parado (Cloud, Junk, Freeze), a veces con la fuente del OS en lugar del
+fondo. Con la ExRAM en modo 1 la falta la da un tile del fondo mientras la PPU dibuja, en cualquier ciclo de la CPU; la
+FPGA daba `$6C`, `$FC`, `$FF` en las tres lecturas siguientes de la ROM, y si la primera era un operando o un dato, la CPU
+se perdía con la FPGA ya en el modo OS. Los simuladores no lo veían: allí la falta siempre aparece entre instrucciones.
+
+**El arreglo** (`n8_os_iface.v`, `c_op`, solo el 117): la parada empieza en un opcode seguro de la ROM o de la WRAM (tras
+una escritura que no es de la pila, tras leer un vector, o la primera lectura al volver del OS) y es el `JMP ($6C6C)` del
+111. Aguanta las lecturas repetidas del DMC y las de relleno de una interrupción. `c_miss` se mira una vez por ciclo.
+`$5FFE` bit 7 = 0 si el opcode era de la WRAM.
+
+**La prueba** `hdl/sim/tb_parada117.v`: una CPU por ciclos corre un programa y la falta cae en cada ciclo (cuatro momentos
+de cada uno), con una NMI o el DMC alrededor: 2252 casos. Tarda unos 5 minutos.
+
+**Los números.** El 112.RBF viejo (MMC5 con páginas de 16 KiB) no se usaba desde la 1.3.0.43 y se quita. El multijuego del
+228 (Action 52) y la prueba 766 pasan del 110 al 112: el mismo circuito, otro nombre. El 110 queda libre (el autor lo usa en
+una prueba suya). Ojo: con este OS y un 112.RBF de antes, Action 52 no funciona. `simular_c5.py` todavía modela la parada
+vieja del 117; el modelo nuevo está en EmuDrive (`src/multijuego.js`, `busLee`).

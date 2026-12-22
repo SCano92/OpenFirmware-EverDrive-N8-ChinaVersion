@@ -1,4 +1,4 @@
-; mj_ovl.s — multijuego: ROMs de más de 512 KiB de PRG por trozos de 512 KiB: el mapper 228 (Action 52) con el 110.RBF
+; mj_ovl.s — multijuego: ROMs de más de 512 KiB de PRG por trozos de 512 KiB: el mapper 228 (Action 52) con el 112.RBF
 ; y el COOLBOY (NES 2.0 268, hasta 32 MiB) con el 111.RBF: la Pocket Games 150 in 1 y los multijuegos de clusterrr.com
 ; tal cual (sus lanzadores se arreglan en la SRAM al copiar el trozo 0: cb_ovl.s) o convertidos con unif_a_nes.py.
 ; GPL-3.0-or-later, código propio. Ver docs/multijuego.md y hdl/rtl/n8_os_iface.v («multijuego»).
@@ -6,7 +6,7 @@
 ; Va en su propia ranura de overlay (la 5, MJOVL, desde la 1.3.0.38; antes, tras las opciones): entradas 0 (mj_inicial), 1
 ; (mj_recargar) y 2 (mj_validar) de su tabla.
 ;
-; mj_inicial (desde lanzar, con el 110.RBF ya configurado): guarda en ESTADO lo que hace falta para volver a leer la
+; mj_inicial (desde lanzar, con el 112.RBF ya configurado): guarda en ESTADO lo que hace falta para volver a leer la
 ; ROM (su primer clúster y los tamaños), copia la CHR entera y el trozo 0 de la PRG, escribe el reg 144 = 0 y deja
 ; l_prg16 = 32 (el reg 132 tapa 512 KiB). Acarreo = 1 y A = L_SD si falla.
 ;
@@ -19,7 +19,7 @@
 ; un trozo de 31 bytes en la pila del juego, por debajo de S (lo que hay ahí ya no lo usa el juego). Solo vuelve si algo
 ; falla (y entonces el OS enseña su menú como en cualquier vuelta).
 ;
-; 112.RBF (MMC5 de más de 512 KiB de PRG o de CHR, hasta 1 MiB + 1 MiB): en lugar de trozos, una caché de bancos
+; 117.RBF (MMC5 de más de 512 KiB de PRG o de CHR, hasta 1 MiB + 1 MiB): en lugar de trozos, una caché de bancos
 ; (docs/cache-bancos.md, mapper_mmc5.v con CACHE = 1). La SRAM tiene 32 huecos de 16 KiB de PRG y 64 de 8 KiB de CHR; la
 ; tabla de la FPGA (regs 145/146) dice en qué hueco está cada página. mj_inicial (c5_inicial) copia los primeros 512 KiB
 ; de cada una y la página 63 de la PRG (la de $5117 = $FF al encender) en el hueco 31. Cuando al juego le falta una
@@ -28,7 +28,7 @@
 ; Desde la 1.3.0.43 el MMC5 grande va al 117.RBF (CACHE = 2): la PRG en páginas de 8 KiB (64 huecos), y el contenido de la
 ; caché se guarda en EDFC/CACHE/<juego>.sc5 (hasta la 1.3.0.43, en EDFC/SAVE) para empezar con él la vez siguiente
 ; (c5_inicial5, c5_perfil_abrir/grabar).
-; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 110, 111, 113, 114, 115, 116 o 117 (l_grande), o L_TAM.
+; mj_validar (desde leer_cabecera) dice qué RBF juega una ROM grande: 111, 112, 113, 114, 115, 116 o 117 (l_grande), o L_TAM.
 ;
 ; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
 ; 160-in-1 (submapper 3, JX9003B) copia sus gráficos desde un lanzador en la RAM que cambia de banco (rutina $0300) y lee
@@ -61,9 +61,9 @@
         .importzp sd_lba
 
 REG_PRG   = 128
-REG_TROZO = 144                 ; FPGA (110.RBF): trozo de 512 KiB cargado; borra lo pendiente
+REG_TROZO = 144                 ; FPGA (112.RBF): trozo de 512 KiB cargado; borra lo pendiente
 VENTANA   = $4800
-MJ_VEN    = $5FF8               ; FPGA (110.RBF), modo OS: lo pendiente (n8_os_iface.v)
+MJ_VEN    = $5FF8               ; FPGA (112.RBF), modo OS: lo pendiente (n8_os_iface.v)
 REG_MAPPER    = 131
 REG_MAPPER_HI = 141
 REG_RAM_BANCO = 129
@@ -71,7 +71,7 @@ T_RUT     = $D600               ; zona de trabajo (TRAB; el menú la rehace al e
 T_STUB    = $D680               ; el trozo que va a la pila del juego,
 T_DEST    = $D6B0               ; su sitio (S - ST_LEN - 4, en la página $0100)
 T_VEC     = $D6B2               ; y su dirección
-REG_C_IDX = 145                 ; FPGA (112.RBF): índice de la tabla de la caché
+REG_C_IDX = 145                 ; FPGA (117.RBF): índice de la tabla de la caché
 REG_C_VAL = 146                 ; dato (bit 7 = cargada, bits 5-0 = hueco); el índice avanza solo
 REG_C_REF = 147                 ; borrar los bits de uso
 C5_REF    = $5FE0               ; los bits de uso (16 bytes; 117: 8 de PRG y 8 de CHR), modo OS
@@ -91,7 +91,7 @@ m45_r2:     .res 1              ; 114 (lanzador general): dirección de R2 en la
 m45_pp:     .res 1              ; 114 (lanzador general): página de la RAM del lanzador (0 = no hay arreglo general)
 c5_pag:     .res 128            ; la página de cada hueco: 63, 162, 176, 0-31 PRG; 117 (MMC5), 0-63 PRG y 64-127 CHR con el
                                 ; bit 7 ($FF = ninguna que sacar)
-c5_mano:    .res 2              ; 112: el siguiente hueco del reloj (PRG, CHR)
+c5_mano:    .res 2              ; 117: el siguiente hueco del reloj (PRG, CHR)
 c176_lo:    .res 1              ; 115, el 160-in-1: la primera página de la ventana del juego elegido
 c176_n:     .res 1              ; y cuántas (0 = aún no se sabe: el reloj puede sacar cualquiera)
 mj_upd:     .res 2              ; dónde empieza la PRG en el archivo: byte dentro del sector (16 con un .nes; UNIF: unif.s)
@@ -183,7 +183,7 @@ mjo_inicial:
         sta     mj_n20
         lda     #1
         sta     mj_ok
-        jsr     c5_es                   ; con la caché (112, 113)
+        jsr     c5_es                   ; con la caché (117, 113)
         bne     :+
         jmp     c5_inicial
 :       lda     mj_chr8                 ; CHR-RAM (el COOLBOY): nada que copiar
@@ -976,8 +976,8 @@ m45_chr:
 ; ---------------------------------------------------------------------------------------------------- mj_validar
 ; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
 ; 512 KiB). Acarreo = 0 y l_grande = el RBF que la juega; acarreo = 1 y A = L_TAM si ninguno.
-;   112: el MMC5 (iNES o NES 2.0 sin mapper alto) de hasta 1 MiB de PRG y 1 MiB de CHR
-;   110: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
+;   117: el MMC5 (iNES o NES 2.0 sin mapper alto) de hasta 1 MiB de PRG y 1 MiB de CHR
+;   112: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
 ;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
 ;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
 ;   113: el 63, 115: el 176 (FK23C) y 116: el 162 (FS304), con CHR-RAM y la caché de bancos
@@ -1012,7 +1012,7 @@ mjo_validar:
         ora     l_prg16
         bne     @tam
         beq     @g
-@m5:    ldx     #117                    ; el MMC5 grande: 117.RBF (páginas de PRG de 8 KiB; el 112 ya no se usa)
+@m5:    ldx     #117                    ; el MMC5 grande: 117.RBF (páginas de PRG de 8 KiB)
         cmp     #5
         bne     @mj
         lda     l_n20
@@ -1036,7 +1036,7 @@ mjo_validar:
         cmp     #129
         bcs     @tam
 :
-        ldx     #110
+        ldx     #112
         lda     l_mapper
         cmp     #228
         beq     @g8
@@ -1183,7 +1183,7 @@ p176_rut:
         .byte   $8A, $48, $A5, $C1, $2A, $2A, $8D, $F5, $5F, $A5, $C1, $0A, $AA, $A9, $06, $8D
         .byte   $00, $80, $8E, $01, $80, $A9, $07, $8D, $00, $80, $E8, $8E, $01, $80, $68, $AA, $60
 
-; ---------------------------------------------------------------------------------------------------- 112: caché
+; ---------------------------------------------------------------------------------------------------- 117: caché
 ; A = valor de la tabla, al índice siguiente (el índice avanza solo)
 c5_tabla:
         ldx     #REG_C_VAL
@@ -1196,7 +1196,7 @@ c5_indice:
         sta     REG_DAT
         rts
 
-; Z = 1 si el juego va con la caché: el MMC5 (112.RBF), el 63 (113.RBF), el 176 (115.RBF) o el 162 (116.RBF)
+; Z = 1 si el juego va con la caché: el MMC5 (117.RBF), el 63 (113.RBF), el 176 (115.RBF) o el 162 (116.RBF)
 c5_es:  lda     mj_mapper
         cmp     #5
         beq     :+
@@ -1932,7 +1932,7 @@ mjo_recargar:
         bpl     @v
         jsr     c5_es
         bne     @trozo
-        jsr     c5_falta                ; 112 y 113: la página que falta
+        jsr     c5_falta                ; 117 y 113: la página que falta
         bcc     @sigue
         rts
 @trozo: lda     mj_mapper               ; 114: la mitad de la CHR que pide R2 (lanzador general)
@@ -1964,7 +1964,7 @@ mjo_recargar:
         bpl     @s
         lda     mj_mapper
         sta     T_STUB + (st_map - stub)
-        lda     mj_mapper               ; el 228 (110.RBF): la escritura que eligió el banco; los demás no la
+        lda     mj_mapper               ; el 228 (112.RBF): la escritura que eligió el banco; los demás no la
         cmp     #228                    ; necesitan (se queda el BIT $0000 de la plantilla)
         bne     @ctrl
         lda     mj_ven+1
@@ -1975,7 +1975,7 @@ mjo_recargar:
         sta     T_STUB + (st_dato - stub)
         lda     #$8D                    ; STA
         sta     T_STUB + (st_op - stub)
-@ctrl:  jsr     c5_es                   ; con la caché (112, 113, 115): su PPUCTRL ($5FFA; con la NMI) y su PPUMASK; los
+@ctrl:  jsr     c5_es                   ; con la caché (117, 113, 115): su PPUCTRL ($5FFA; con la NMI) y su PPUMASK; los
         bne     :+                      ; demás, 0 como hasta ahora
         lda     mj_ven+1
         sta     T_STUB + (st_ctrl - stub)

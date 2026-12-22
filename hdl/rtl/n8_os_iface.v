@@ -66,12 +66,12 @@ module n8_os_iface (
     output wire        ciram_en,
     output wire        ciram_a10,
 
-    // vuelta suave al OS (prueba F0 del multijuego, 110.RBF)
+    // vuelta suave al OS (prueba F0 del multijuego, 112.RBF)
     input  wire        vs_on,       // 1 = el juego puede pedir la vuelta (solo el mapper de la prueba)
     output wire        vs_doe,      // la FPGA conduce el bus de datos de la CPU (lectura de ROM, o la ventana $5FF8)
     output wire [7:0]  vs_dout,
 
-    // multijuego (110.RBF): ROMs de más de 512 KiB de PRG por trozos de 512 KiB
+    // multijuego (112.RBF): ROMs de más de 512 KiB de PRG por trozos de 512 KiB
     input  wire        mj_rbf,      // 1 = este RBF lleva el multijuego (la ventana $5FF8-$5FFF en el modo OS)
     input  wire        mj_on,       // 1 = el mapper del juego es uno de los del multijuego
     input  wire [5:0]  mj_hi,       // trozo de 512 KiB al que va la lectura de $8000-$FFFF (lo calcula el mapper)
@@ -79,10 +79,11 @@ module n8_os_iface (
     input  wire [5:0]  mj_hi8000,   // 111.RBF: trozo de $8000 con los registros del momento (el de la petición)
     input  wire        mj_6c,       // 111.RBF: la vuelta por JMP ($6C6C) (vale aunque la falta caiga en el relleno del RTS)
 
-    // caché de bancos (112.RBF, MMC5 de hasta 1 MiB + 1 MiB; mapper_mmc5.v con CACHE = 1, docs/cache-bancos.md)
+    // caché de bancos (117.RBF, MMC5 de hasta 1 MiB + 1 MiB; mapper_mmc5.v con CACHE = 2, docs/cache-bancos.md)
     input  wire        mj_cache,    // 1 = el RBF de la caché: la parada la da c_miss
     input  wire        c_ram,       // 113.RBF: la falta que deja una escritura hecha desde la RAM vuelve a la RAM
     input  wire        c_ram5,      // 115.RBF: también cuentan como escritura de banco las de $5000-$5FFF
+    input  wire        c_op,        // 117.RBF: la parada, solo al empezar una instrucción (ver más abajo)
     input  wire        c_miss_a,    // 113.RBF: la ventana de esta dirección tiene su página fuera
     input  wire        c_miss,      // un registro de banco en uso apunta a una página que no está en la SRAM
     input  wire [7:0]  c_req,       // esa página (bit 7 = CHR)
@@ -104,13 +105,13 @@ module n8_os_iface (
     localparam R_VOLUMEN  = 8'd137;
     localparam R_MAPPER_HI = 8'd141;
     localparam R_FILA_ROJA = 8'd142;
-    localparam R_C_IDX     = 8'd145;   // caché (112.RBF): índice de la tabla
+    localparam R_C_IDX     = 8'd145;   // caché (117.RBF): índice de la tabla
     localparam R_C_VAL     = 8'd146;   // caché: dato de la tabla (bit 7 = cargada, bits 5-0 = hueco); el índice avanza
     localparam R_C_REF     = 8'd147;   // caché: borrar los bits de uso
-    // El 144 lo comparten el multijuego (110/111.RBF: trozo cargado) y los save states (100-106 y 254: el gancho). No
-    // chocan: el OS solo escribe el del multijuego con el 110/111 y el de los save states con los RBF que llevan el motor
-    // (N8_SS); en cada RBF la otra mitad no hace nada. Así sirven los 110-113.RBF ya compilados.
-    localparam R_MJ_TROZO  = 8'd144;   // multijuego (110.RBF): trozo de 512 KiB cargado en la SRAM PRG; borra lo pendiente
+    // El 144 lo comparten el multijuego (111/117.RBF: trozo cargado) y los save states (100-106 y 254: el gancho). No
+    // chocan: el OS solo escribe el del multijuego con el 111/112 y el de los save states con los RBF que llevan el motor
+    // (N8_SS); en cada RBF la otra mitad no hace nada. 
+    localparam R_MJ_TROZO  = 8'd144;   // multijuego (112.RBF): trozo de 512 KiB cargado en la SRAM PRG; borra lo pendiente
     localparam R_SS        = 8'd144;   // save states: bit 0 = gancho activo
     localparam R_FILA_INFO = 8'd143;   // fila de tiles del fondo que se sirve desde el banco chr_bank + 1 (color 3)   // fila de tiles del fondo que se sirve desde el banco de los sprites
 
@@ -193,7 +194,7 @@ module n8_os_iface (
     wire reg_win = romsel_n && (cpu_a[14:9] == 6'b100010);   // $4400-$45FF
     wire wr      = !cpu_rw;
 
-    // ---------------------------------------------------------------- vuelta suave (110.RBF)
+    // ---------------------------------------------------------------- vuelta suave (112.RBF)
     // El juego escribe en $5FF0 y vuelve al OS sin pulsar RESET (lo mismo que hace map_reset, sin parar M2):
     //   $5A: vuelta inmediata al acabar la escritura. El código que escribe tiene que estar en la RAM de la CPU y
     //        hacer él mismo JMP ($FFFC): el vector ya sale de la PRG-RAM del OS.
@@ -203,7 +204,7 @@ module n8_os_iface (
     //        PRG-RAM del OS y entra por `reset` con en_juego = 1 (arranque VUELTA).
     // Con NMI o IRQ justo después de la escritura la secuencia no es esa: la ROM de prueba las tiene apagadas.
     //
-    // Multijuego (110.RBF). El OS carga un trozo de 512 KiB de la PRG (reg 144 = su número) y el mapper dice en mj_hi a
+    // Multijuego (112.RBF). El OS carga un trozo de 512 KiB de la PRG (reg 144 = su número) y el mapper dice en mj_hi a
     // qué trozo va cada lectura de $8000-$FFFF. Si va a otro (mj_falta), esa lectura ya es el $6C del JMP ($FFFC):
     // la FPGA guarda su dirección (por donde seguía el juego), el trozo pedido y la última escritura en $8000-$FFFF
     // (la que eligió el banco), y vuelve al OS con lo pendiente marcado. El OS lo lee en $5FF8-$5FFF (modo OS):
@@ -223,8 +224,8 @@ module n8_os_iface (
     reg [5:0] mj_trozo;
     reg [7:0] mj_pedido;
     reg [7:0] c_idx;
-    reg [7:0] ppu_ctrl_j;      // 112: el último PPUCTRL que escribió el juego (el OS lo devuelve: NMI encendida)
-    reg [7:0] ppu_mask_j;      // 112: el último PPUMASK que escribió el juego (el OS lo devuelve: la pantalla encendida)
+    reg [7:0] ppu_ctrl_j;      // 117: el último PPUCTRL que escribió el juego (el OS lo devuelve: NMI encendida)
+    reg [7:0] ppu_mask_j;      // 117: el último PPUMASK que escribió el juego (el OS lo devuelve: la pantalla encendida)
     reg       mj_pend, mj_vuelta, mj_pet;
     // 113 (c_ram): un lanzador que corre en la RAM elige el banco y lee datos de la ROM; si su página falta, la parada no
     // puede caer en esas lecturas (son datos, no opcodes). Si a la escritura de banco que deja la falta le sigue una
@@ -248,7 +249,7 @@ module n8_os_iface (
     end
     wire vs_win  = vs_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF0);
     wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw && (!c_esp || cpu_a == c_ea + 15'd1);
-    // 112: la parada va en la primera lectura de la ROM tras la escritura del registro de banco (la del opcode que sigue),
+    // 117: la parada va en la primera lectura de la ROM tras la escritura del registro de banco (la del opcode que sigue),
     // salvo las de los vectores ($FFFA-$FFFF: la NMI o la IRQ que entra antes; la parada llega al opcode del manejador)
     wire vector  = (cpu_a[14:3] == 12'hFFF) && (cpu_a[2:1] != 2'b00);
     wire c_abort;
@@ -271,14 +272,45 @@ module n8_os_iface (
     wire j_phi = mj_6c && j_on && j_pt && cpu_rw && romsel_n && (cpu_a == 15'h6C6D);
     wire j_doe = j_ini || j_sig || j_plo || j_phi;
     wire [7:0] j_dout = j_plo ? 8'h00 : j_phi ? 8'h80 : 8'h6C;
-    wire mj_falta = !mj_6c && mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0 || c_abort) &&
+    // 117.RBF (c_op, desde la 1.3.0.63): con la ExRAM en modo 1 la falta la da un tile del fondo, en cualquier ciclo de la
+    // CPU, y un $6C en un operando o en un dato la pierde (Mega Man 7 se quedaba parado con la fuente del OS de fondo).
+    // La parada solo empieza en una lectura que es un opcode seguro (de la ROM o de la WRAM, $6000-$FFFF):
+    //   - la que sigue a una escritura que no es de la pila (la escritura es el último ciclo de su instrucción; ni la de
+    //     $2004, que puede ser del DMA de los sprites);
+    //   - la que sigue a leer un vector ($FFFA/B, $FFFC/D, $FFFE/F): el primer opcode del manejador;
+    //   - la primera tras volver del OS (el JMP del trozo de la pila, en la RAM);
+    //   - la repetición de una de esas (el relleno de una interrupción o la CPU parada por un DMA).
+    // Es la vuelta por JMP ($6C6C) del 111, con las lecturas repetidas por el DMA del DMC a su valor: k_n = 1 opcode dado,
+    // 2 y 3 los operandos, 4 y 5 el puntero ($00, $80: `reset` del OS). Con k_n = 1 una escritura es la pila de una
+    // interrupción (o el DMA de los sprites): el opcode no se ejecutó y la parada espera al siguiente opcode seguro.
+    // c_miss es del reloj clk: se mira una vez por ciclo, 40 ns después de subir M2 (c_dec, c_rq), y ya no cambia en él.
+    reg        k_op, k_rep, k_vta, k_vec, c_dec;
+    reg [2:0]  k_n;
+    reg [15:0] k_opa, k_ult, k_a0;
+    reg [7:0]  c_rq, k_ped;
+    initial begin
+        k_op = 1'b0; k_rep = 1'b0; k_vta = 1'b0; k_vec = 1'b0; c_dec = 1'b0; k_n = 3'd0;
+        k_opa = 16'd0; k_ult = 16'd0; k_a0 = 16'd0; c_rq = 8'd0; k_ped = 8'd0;
+    end
+    wire k_zona = !romsel_n || (cpu_a[14:13] == 2'b11);
+    wire k_seg  = c_op && mj_on && !os_mode && cpu_rw && k_zona && !(!romsel_n && vector) &&
+                  (k_op || (k_rep && a16 == k_opa) || k_vta);
+    wire k_ini  = k_seg && c_dec && (k_n == 3'd0);
+    wire k_mis  = c_op && cpu_rw && (k_n >= 3'd1) && (k_n <= 3'd3) && (a16 == k_ult);
+    wire k_sig  = c_op && cpu_rw && (k_n == 3'd1 || k_n == 3'd2) && (a16 == k_ult + 16'd1);
+    wire k_plo  = c_op && cpu_rw && (k_n == 3'd3 || k_n == 3'd4) && (a16 == 16'h6C6C);
+    wire k_phi  = c_op && cpu_rw && (k_n == 3'd4) && (a16 == 16'h6C6D);
+    wire k_phr  = c_op && cpu_rw && (k_n == 3'd5) && (a16 == 16'h6C6D);
+    wire k_doe  = k_ini || k_mis || k_sig || k_plo || k_phi || k_phr;
+    wire [7:0] k_dout = k_plo ? 8'h00 : (k_phi || k_phr) ? 8'h80 : 8'h6C;
+    wire mj_falta = !mj_6c && !c_op && mj_on && !os_mode && !romsel_n && cpu_rw && (vs_st == 2'd0 || c_abort) &&
                     (mj_cache ? (c_rm ? (c_ult_w || c_miss_a) : (c_miss && !vector)) : (mj_hi != mj_trozo));
     assign c_abort = c_esp && vs_st[1] && !vs_lee;   // (la lectura que anula puede ser ya otra parada)
     wire c_rm_ini = c_ram && mj_on && !os_mode && !c_rm && c_ult_rw && c_miss && romsel_n && cpu_rw &&
                     (cpu_a[14:13] == 2'b00);
     wire mj_pide = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF1);
     wire mj_dir  = mj_ext && mj_on && !os_mode && romsel_n && wr && (cpu_a[14:1] == 14'h2FF9);   // $5FF2/$5FF3
-    wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3) || mj_pide || j_phi;
+    wire vs_ret  = (vs_win && cpu_d == 8'h5A) || (vs_lee && vs_st == 2'd3) || mj_pide || j_phi || k_phi;
     wire mj_ven  = mj_rbf && os_mode && romsel_n && cpu_rw && (cpu_a[14:3] == 12'hBFF);   // $5FF8-$5FFF
     wire c_ven   = mj_cache && os_mode && romsel_n && cpu_rw && (cpu_a[14:4] == 11'h5FE);  // $5FE0-$5FEF: bits de uso
     reg [7:0] mj_dato;
@@ -294,8 +326,8 @@ module n8_os_iface (
             default: mj_dato = {2'd0, mj_trozo};
         endcase
     end
-    assign vs_doe  = vs_lee || mj_falta || mj_ven || c_ven || j_doe;
-    assign vs_dout = mj_ven ? mj_dato : c_ven ? c_ref : j_doe ? j_dout :
+    assign vs_doe  = vs_lee || mj_falta || mj_ven || c_ven || j_doe || k_doe;
+    assign vs_dout = mj_ven ? mj_dato : c_ven ? c_ref : j_doe ? j_dout : k_doe ? k_dout :
                      (mj_falta || vs_st == 2'd1) ? 8'h6C : (vs_st == 2'd2) ? 8'hFC : 8'hFF;
 
     always @(negedge m2) begin
@@ -312,6 +344,27 @@ module n8_os_iface (
             j_on <= 1'b0;                                   // (y vs_ret: modo OS)
         else if (j_on)
             j_on <= 1'b0;                                   // otra cosa: era una lectura de datos
+
+        // 117: ¿la lectura siguiente es un opcode seguro?
+        k_vec <= cpu_rw && !romsel_n && vector && !cpu_a[0];
+        k_op  <= !os_mode && ((wr && !(romsel_n && cpu_a[14:8] == 7'h01) &&
+                                     !(romsel_n && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd4)) ||
+                              (k_vec && cpu_rw && !romsel_n && vector && cpu_a[0]));
+        k_vta <= os_mode || (k_vta && !(cpu_rw && k_zona));
+        k_rep <= k_seg;
+        if (k_seg) k_opa <= a16;
+        if (map_reset)
+            k_n <= 3'd0;
+        else if (k_ini) begin
+            k_n <= 3'd1; k_ult <= a16; k_a0 <= a16; k_ped <= c_rq;
+        end else if (k_sig) begin
+            k_n <= k_n + 3'd1; k_ult <= a16;
+        end else if (k_plo)
+            k_n <= 3'd4;
+        else if (k_phi)
+            k_n <= 3'd5;                                    // (y vs_ret: modo OS)
+        else if ((k_n == 3'd1 && wr) || (k_n == 3'd5 && a16 == 16'h8000))
+            k_n <= 3'd0;
 
         if (reg_win && wr && cpu_a[1:0] == 2'd0)
             reg_sel <= cpu_d;
@@ -337,9 +390,9 @@ module n8_os_iface (
             c_ea  <= cpu_a;
 
         if (mj_cache && !os_mode && !c_rm && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd0)
-            ppu_ctrl_j <= cpu_d;                            // 112: PPUCTRL del juego (el 113: el de la RAM, si c_rm)
+            ppu_ctrl_j <= cpu_d;                            // 117: PPUCTRL del juego (el 113: el de la RAM, si c_rm)
         if (mj_cache && !os_mode && !c_rm && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd1)
-            ppu_mask_j <= cpu_d;                            // 112: PPUMASK del juego
+            ppu_mask_j <= cpu_d;                            // 117: PPUMASK del juego
         c_ult_rw <= mj_on && !os_mode && wr &&              // 113: este ciclo, escritura de banco
                     (!romsel_n || (c_ram5 && cpu_a[14:12] == 3'b101));   // 115: y los registros $5xxx del FK23C
         c_ult_w  <= wr && !(romsel_n && cpu_a[14:8] == 7'h01);   // escritura que no es de la pila
@@ -378,6 +431,12 @@ module n8_os_iface (
             mj_pend   <= 1'b1;
             mj_vuelta <= 1'b0;
             mj_pet    <= 1'b0;
+        end else if (k_phi) begin                           // 117: igual; un opcode de la WRAM, tal cual (bit 15 = 0)
+            mj_pc     <= k_a0[14:0];
+            mj_pedido <= k_ped;
+            mj_pend   <= 1'b1;
+            mj_vuelta <= 1'b0;
+            mj_pet    <= !k_a0[15];
         end else if (mj_pide) begin                         // 111: petición desde la RAM, vuelta al OS ya
             mj_pedido <= {2'd0, mj_hi8000};
             mj_pend   <= 1'b1;
@@ -438,6 +497,8 @@ module n8_os_iface (
 
     always @(posedge clk) begin
         m2_hist  <= {m2_hist[2:0], m2};
+        if (m2_hist[2:0] == 3'b011) begin c_dec <= c_miss; c_rq <= c_req; end   // 117: la decisión de este ciclo
+        else if (m2_hist[1:0] == 2'b00) c_dec <= 1'b0;
         tog_sync <= {tog_sync[1:0], m2_toggle};
 
         if (tog_sync[2] != tog_sync[1]) begin

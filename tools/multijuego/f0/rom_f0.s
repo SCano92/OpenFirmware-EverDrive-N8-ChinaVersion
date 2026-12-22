@@ -1,4 +1,4 @@
-; rom_f0.s — ROM de la prueba F0 del multijuego: vuelta suave al OS sin pulsar RESET (110.RBF, mapper 766).
+; rom_f0.s — ROM de la prueba F0 del multijuego: vuelta suave al OS sin pulsar RESET (112.RBF, mapper 766).
 ; GPL-3.0-or-later, código propio. Ver tools/multijuego/f0/LEEME.md y hdl/rtl/n8_os_iface.v («vuelta suave»).
 ;
 ; Pantalla de un color (sin texto, con la PPU sin dibujar se ve el color 0 de la paleta):
@@ -17,7 +17,7 @@ PPUSTATUS = $2002
 PPUADDR   = $2006
 PPUDATA   = $2007
 JOY1      = $4016
-VUELTA    = $5FF0               ; registro de la vuelta suave del 110.RBF
+VUELTA    = $5FF0               ; registro de la vuelta suave del 112.RBF
 MARCA     = $07F0               ; $B2 $4D mientras corre la prueba 2 (si el reset vuelve aquí, falló)
 STUB      = $0300
 

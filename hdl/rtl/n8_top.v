@@ -9,11 +9,11 @@
 // pull-up débil (QSF): cuando nadie conduce el bus (CHR desactivada en los mappers 93 y 185) la
 // PPU lee $FF.
 
-// 117.RBF: el 112 (MMC5 con la caché de bancos) con la PRG en páginas de 8 KiB (mapper_mmc5 CACHE = 2). Es el 112 con
-// una macro más: todo lo del 112 vale para el 117.
+// N8_C5: el MMC5 con la caché de bancos (117.RBF, mapper_mmc5 CACHE = 2: la PRG en páginas de 8 KiB). Hasta la 1.3.0.62
+// el 117.RBF era la versión anterior (CACHE = 1, páginas de 16 KiB), sin uso desde la 1.3.0.43; desde la 1.3.0.63 el
+// 117.RBF es el multijuego del mapper 228 (Action 52), que antes era el 110 (número que el autor usa en una prueba suya).
 `ifdef N8_RBF_117
-`define N8_RBF_112
-`define N8_C5_8K
+`define N8_C5
 `endif
 
 // N8_RBF_255: el RBF del modo OS (el que la BIOS carga al encender, en lugar del 255.RBF de fábrica). Solo lleva
@@ -30,9 +30,9 @@
 `ifndef N8_RBF_107
 `ifndef N8_RBF_108
 `ifndef N8_RBF_109
-`ifndef N8_RBF_110
-`ifndef N8_RBF_111
 `ifndef N8_RBF_112
+`ifndef N8_RBF_111
+`ifndef N8_C5
 `ifndef N8_RBF_113
 `ifndef N8_RBF_114
 `ifndef N8_RBF_115
@@ -68,8 +68,8 @@
 `endif
 
 // N8_SS: el motor de los save states (ss_motor.v) va en los RBF de juegos (100-106) y en el del FDS (254); no en los del
-// reproductor NSF (107-109), los de multijuego (110-115), el de prueba de los save states (120; el 110 del autor) ni el
-// del OS (255). Sin macro de RBF (simulación) va también. Va antes del bloque del 112, que define N8_RBF_103 (el MMC5
+// reproductor NSF (107-109), los del fork (111-117), el de prueba de los save states (120; el 110 del autor) ni el
+// del OS (255). Sin macro de RBF (simulación) va también. Va antes del bloque de N8_C5, que define N8_RBF_103 (el MMC5
 // con la caché no lleva el motor: no cabría con él).
 `ifdef N8_RBF_100
 `define N8_SS
@@ -95,8 +95,8 @@
 `ifdef N8_RBF_254
 `define N8_SS
 `endif
-// 112.RBF: el MMC5 del 103 con la caché de bancos (docs/cache-bancos.md)
-`ifdef N8_RBF_112
+// 117.RBF: el MMC5 del 103 con la caché de bancos (docs/cache-bancos.md)
+`ifdef N8_C5
 `define N8_RBF_103
 `endif
 
@@ -165,11 +165,11 @@ module n8_top (
     wire        ss_m4k_w = ss_cfg[0] && cpu_romsel_n && (cpu_a[14:9] == 6'b100001);
     wire        map_rw = cpu_rw | ss_os | ss_m4k_w;
 
-    // Vuelta suave al OS (110.RBF, prueba F0 del multijuego): ver n8_os_iface.v. Solo con el mapper 766 (NES 2.0,
+    // Vuelta suave al OS (112.RBF, prueba F0 del multijuego): ver n8_os_iface.v. Solo con el mapper 766 (NES 2.0,
     // número sin juegos), el de la ROM de prueba; en los demás RBF queda apagada.
     wire        vs_doe;
     wire [7:0]  vs_dout;
-    // Multijuego (110.RBF): ROMs de más de 512 KiB de PRG en trozos de 512 KiB. El mapper da en mj_hi el trozo al que
+    // Multijuego (112.RBF): ROMs de más de 512 KiB de PRG en trozos de 512 KiB. El mapper da en mj_hi el trozo al que
     // va cada lectura; si no es el cargado, la FPGA vuelve al OS (como la vuelta suave $A5) y el OS carga el trozo.
     // 111.RBF: lo mismo para el COOLBOY (NES 2.0 268, hasta 32 MiB de PRG): trozos de 6 bits y la petición desde la
     // RAM del lanzador (mj_ext, mj_hi8000); los registros del mapper se mantienen en el modo OS (solo los borra RESET).
@@ -180,7 +180,7 @@ module n8_top (
     wire        mj_6c = 1'b0;
 `endif
     wire [5:0]  mj_hi, mj_hi8000;
-`ifdef N8_RBF_110
+`ifdef N8_RBF_112
     assign      mj_rbf = 1'b1;
     assign      mj_ext = 1'b0;
     wire        vs_on = ({mapper_hi, mapper_os} == 12'd766);
@@ -190,7 +190,7 @@ module n8_top (
     assign      mj_ext = 1'b1;
     wire        vs_on = 1'b0;
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd268);
-`elsif N8_RBF_112
+`elsif N8_C5
     assign      mj_rbf = 1'b1;
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
@@ -225,11 +225,11 @@ module n8_top (
     assign      mj_on = 1'b0;
     assign      mj_rbf = 1'b0;
 `endif
-    // Caché de bancos (112.RBF, MMC5; 113.RBF, mapper 63): el mapper dice si a un registro de banco en uso le falta su página (c_miss, c_req) y el OS
+    // Caché de bancos (117.RBF, MMC5; 113.RBF, mapper 63): el mapper dice si a un registro de banco en uso le falta su página (c_miss, c_req) y el OS
     // escribe la tabla (c_wa/c_wd/c_wtog) y lee los bits de uso (c_ref) en el modo OS.
     wire        mj_cache, c_miss, c_miss_a, c_wtog, c_clrtog;
     wire [7:0]  c_req, c_ref, c_wa, c_wd;
-`ifdef N8_RBF_112
+`ifdef N8_C5
     assign      mj_cache = 1'b1;
     assign      c_miss_a = 1'b0;
 `elsif N8_RBF_113
@@ -270,6 +270,11 @@ module n8_top (
         .c_ram(1'b1), .c_ram5(1'b1), .c_miss_a(c_miss_a),
 `else
         .c_ram(1'b0), .c_ram5(1'b0), .c_miss_a(1'b0),
+`endif
+`ifdef N8_C5
+        .c_op(1'b1),                                        // 117.RBF: la parada, solo al empezar una instrucción
+`else
+        .c_op(1'b0),
 `endif
         .mj_cache(mj_cache), .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref),
         .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog)
@@ -363,7 +368,7 @@ module n8_top (
         .prg_wr(BUS[5]), .chr_en(BUS[4]), .chr_wr(BUS[3]), .ciram_en(BUS[2]), \
         .ciram_a10(BUS[1]), .irq(BUS[0]) );
 
-    // Con la salida prg_hi (110.RBF, multijuego: el trozo de 512 KiB al que va la lectura).
+    // Con la salida prg_hi (112.RBF, multijuego: el trozo de 512 KiB al que va la lectura).
 `define N8_MAPPER_MJ(MOD, INST, BUS, HI) \
     wire [26:0] BUS; \
     wire [2:0]  HI; \
@@ -609,17 +614,13 @@ module n8_top (
 `endif
 `ifdef N8_RBF_103
     // MMC5 (RBF propio). PPU-data (fill/ExRAM) y split/audio: iteraciones posteriores.
-`ifdef N8_RBF_112
-    // 112.RBF: los registros solo vuelven a cero con RESET (map_reset) y se congelan en el modo OS; la caché.
+`ifdef N8_C5
+    // 117.RBF: los registros solo vuelven a cero con RESET (map_reset) y se congelan en el modo OS; la caché.
     wire [7:0] ppudo_005, ppudoe_005;
     wire [26:0] bus_005;
     wire [7:0]  do_005, doe_005;
     wire [9:0]  snd_005;
-`ifdef N8_C5_8K
     mapper_mmc5 #(.CACHE(2)) m005 (
-`else
-    mapper_mmc5 #(.CACHE(1)) m005 (
-`endif
         .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
         .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(map_reset), .clk(clk),
         .map_id(mapper_id[7:0]), .chr_size(chr_size),
@@ -676,8 +677,8 @@ module n8_top (
     // $5FF6/$5FF7. El OS lo carga para los NSF que declaran el FDS (docs/reproductor-nsf.md).
     `N8_MAPPER_DS(mapper_nsf_fds, m031, bus_031, do_031, doe_031, snd_031)
 `endif
-`ifdef N8_RBF_110
-    // 110.RBF: multijuego (ROMs de más de 512 KiB de PRG por trozos; el 228 = Action 52) y la vuelta suave de la
+`ifdef N8_RBF_112
+    // 112.RBF: multijuego (ROMs de más de 512 KiB de PRG por trozos; el 228 = Action 52) y la vuelta suave de la
     // prueba F0 (mapper 766, con el NROM). El 228 normal (hasta 512 KiB) sigue en el 101.RBF.
     `N8_MAPPER_MJ(mapper_multi_b, m228mj, bus_228mj, hi_228mj)
     assign mj_hi = {3'd0, hi_228mj};
@@ -764,7 +765,7 @@ module n8_top (
     `N8_MAPPER_DS(mapper_fds, m254, bus_254, do_254, doe_254, snd_254)   // con el sonido del FDS (snd_fds.v)
 `endif
 `ifdef N8_RBF_120
-    // RBF 120 de PRUEBA (el 110 del autor; aquí el 110 es el multijuego) (fase 0 de los save states): mapper 239 = NROM + espía del mando, gancho del vector NMI y
+    // RBF 120 de PRUEBA (el 110 del autor) (fase 0 de los save states): mapper 239 = NROM + espía del mando, gancho del vector NMI y
     // modo 11 del CPLD a petición (mapper_prueba_ss.v, docs/save-states-diseno.md).
     wire [26:0] bus_239;
     wire [7:0]  do_239, doe_239;
@@ -885,7 +886,7 @@ module n8_top (
 `ifdef N8_RBF_109
             8'd31:                             g = bus_031;
 `endif
-`ifdef N8_RBF_110
+`ifdef N8_RBF_112
             8'd228:                            g = bus_228mj;
 `endif
 `ifdef N8_RBF_111
@@ -969,7 +970,7 @@ module n8_top (
 `endif
             default: ;
         endcase
-        // vuelta suave y multijuego (110.RBF): las lecturas del JMP ($FFFC) que la FPGA pone en lugar de la ROM y, en el
+        // vuelta suave y multijuego (112.RBF): las lecturas del JMP ($FFFC) que la FPGA pone en lugar de la ROM y, en el
         // modo OS, la ventana $5FF8-$5FFF con lo que necesita el OS para cargar el trozo y seguir (n8_os_iface.v)
         if (vs_doe) begin g_dout = vs_dout; g_doe = 8'hFF; end
 `ifdef N8_RBF_111

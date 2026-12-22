@@ -161,7 +161,7 @@ ruta_nom:   .res NOM * PROF     ; nombre de cada carpeta (para la cabecera)
 .endmacro
 
 principal:
-        lda     $5FF8                   ; multijuego (110.RBF): ¿vuelta para cargar otro trozo? (si no, bus abierto: $5F)
+        lda     $5FF8                   ; multijuego (112.RBF): ¿vuelta para cargar otro trozo? (si no, bus abierto: $5F)
         cmp     #$4D
         bne     @no_mj
         jsr     sd_iniciar

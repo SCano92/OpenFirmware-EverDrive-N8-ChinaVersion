@@ -1,9 +1,9 @@
-// tb_multijuego.v — Multijuego del 110.RBF (n8_os_iface.v): Action 52 (mapper 228) por trozos de 512 KiB.
+// tb_multijuego.v — Multijuego del 112.RBF (n8_os_iface.v): Action 52 (mapper 228) por trozos de 512 KiB.
 //   - con el trozo cargado (reg 144) la ROM se lee de la SRAM PRG como siempre y la FPGA no conduce;
 //   - una lectura de otro chip la contesta la FPGA con JMP ($FFFC) y vuelve al modo OS con lo pendiente marcado;
 //   - el OS lo lee en $5FF8-$5FFF; el reg 144 lo borra; al repetir la escritura con el trozo nuevo, el juego sigue;
-//   - RESET no deja nada pendiente; el 228 de otro RBF (sin N8_RBF_110) no está aquí.
-// Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_110).
+//   - RESET no deja nada pendiente; el 228 de otro RBF (sin N8_RBF_112) no está aquí.
+// Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_112).
 `timescale 1ns/1ps
 
 module tb_multijuego;
@@ -98,7 +98,7 @@ module tb_multijuego;
         check(dut.os_mode == 1, "RESET: modo OS");
         ventana(0, 8'h00, "RESET: nada pendiente");
 
-        // ---------------------------------------------------------------- otro mapper en el 110.RBF: sin multijuego
+        // ---------------------------------------------------------------- otro mapper en el 112.RBF: sin multijuego
         start_game(8'd0, 5'd1, 8'd0, 8'd0);
         cpu_write(16'h9800, 8'h00);
         expect_prg(16'h8016, 19'h00016, "NROM: sin vuelta");

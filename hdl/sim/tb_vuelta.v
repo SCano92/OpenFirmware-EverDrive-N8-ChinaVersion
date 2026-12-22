@@ -1,9 +1,9 @@
-// tb_vuelta.v — Vuelta suave al OS del 110.RBF (prueba F0 del multijuego, ver n8_os_iface.v). Con el mapper 766:
+// tb_vuelta.v — Vuelta suave al OS del 112.RBF (prueba F0 del multijuego, ver n8_os_iface.v). Con el mapper 766:
 //   - escribir $A5 en $5FF0 desde la ROM: las tres lecturas siguientes de $8000-$FFFF las contesta la FPGA con
 //     JMP ($FFFC) ($6C $FC $FF) y luego se vuelve al modo OS; el vector sale de la PRG-RAM del OS;
 //   - escribir $5A en $5FF0: modo OS al acabar la escritura (el código está en la RAM y hace JMP ($FFFC));
 //   - con otro mapper, la escritura en $5FF0 no hace nada; y RESET sigue volviendo al menú.
-// Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_110).
+// Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_112).
 `timescale 1ns/1ps
 
 module tb_vuelta;

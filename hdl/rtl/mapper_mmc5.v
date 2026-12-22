@@ -19,7 +19,7 @@
 //   $5120-$5127 CHR sprites (o fondo en 8x8); $5128-$512B CHR fondo en 8x16; $5130 bits altos (9:8) de CHR.
 //   $5203 línea de comparación IRQ; $5204 estado/activación IRQ (bit7). $5205/$5206 multiplicando/multiplicador.
 //
-// CACHE = 1 (112.RBF, docs/cache-bancos.md): ROMs de hasta 1 MiB de PRG y 1 MiB de CHR con una caché de bancos en la
+// CACHE = 1 (el 112.RBF de antes de la 1.3.0.63; ya no se compila: docs/cache-bancos.md): ROMs de hasta 1 MiB de PRG y 1 MiB de CHR con una caché de bancos en la
 // SRAM (512 KiB + 512 KiB). Una tabla (M4K, 256 x 8) dice en qué hueco está cada página lógica: 0-63 = PRG en páginas de
 // 16 KiB (hueco de 5 bits), 128-255 = CHR en páginas de 8 KiB (hueco de 6 bits); bit 7 = cargada. El OS la escribe en
 // el modo OS (c_wa/c_wd/c_wtog). Cada registro de banco (PRG $5114-$5117, CHR $5120-$512B) tiene su valor físico, que
@@ -493,7 +493,10 @@ module mapper_mmc5 #(parameter CACHE = 0) (
             ram_d <= ram_n;
             idx_d <= idx;
             if (pri) pri <= 1'b0; else scan <= scan + 4'd1;
-            if (wc_s[2] != wc_s[1]) begin pri <= 1'b1; pri_i <= w_idx; end
+            if (wc_s[2] != wc_s[1]) begin
+                pri <= 1'b1; pri_i <= w_idx;
+                if (CACHE == 2 && w_idx < 4'd4) scan <= 4'd0;   // en 16 y 32 KiB el registro mueve varias ventanas: todas ya
+            end
             // resultado de la búsqueda del ciclo anterior
             falta[idx_d] <= !vale;
             pag[idx_d]   <= ra_d;

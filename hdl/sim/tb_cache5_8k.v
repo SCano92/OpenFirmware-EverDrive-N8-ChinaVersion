@@ -1,11 +1,11 @@
-// tb_cache5_8k.v — Caché de bancos del 117.RBF (n8_os_iface.v + mapper_mmc5 #(.CACHE(2))): el 112 con la PRG en
-// páginas de 8 KiB (64 huecos; índices 0-127 de la tabla, la CHR en 128-255 como en el 112). Ver docs/cache-bancos.md.
+// tb_cache5_8k.v — Caché de bancos del 117.RBF (n8_os_iface.v + mapper_mmc5 #(.CACHE(2))) con la PRG en
+// páginas de 8 KiB (64 huecos; índices 0-127 de la tabla, la CHR en 128-255 como en el 112 de antes). Ver docs/cache-bancos.md.
 //   - modo 3 (4 x 8 KiB): cada ventana con su hueco; falta de PRG con la página de 8 KiB en $5FF9;
 //   - modos 1 y 2 (16 KiB): cada mitad de la ventana se busca por separado (dos huecos que no tienen por qué ser
 //     contiguos); modo 0 (32 KiB): las cuatro ventanas;
 //   - RAM en $8000-$DFFF ($5114-$5116 con el bit 7 a 0) y en $6000 sin parada;
 //   - bits de uso: 8 bytes de PRG ($5FE0-$5FE7, huecos 0-63) y 8 de CHR ($5FE8-$5FEF);
-//   - la CHR como en el 112; RESET;
+//   - la CHR; RESET;
 //   - ExRAM en modo 1 (atributos extendidos, Mega Man 7): el tile lee del hueco de su página ({$5130, ExRAM}), una
 //     página que falta para al juego con su número en $5FF9 y los tiles encienden el bit de uso de su hueco.
 // Ejecutar: make -C hdl sim (se compila aparte, con -DN8_RBF_117).
@@ -23,15 +23,22 @@ module tb_cache5_8k;
         begin expect_read(16'h5FF8 + i, 8'hFF, want, msg); end
     endtask
 
+    // la parada (1.3.0.63): JMP ($6C6C) en un opcode seguro, el puntero de la FPGA ($8000) y el modo OS
     task parada(input [15:0] pc, input [8*64-1:0] msg);
         begin
             cpu_read(pc);
             check(last_cpu_d === 8'h6C, msg);
             cpu_read(pc + 1);
-            check(last_cpu_d === 8'hFC, "parada: $FC");
+            check(last_cpu_d === 8'h6C, "parada: operando bajo $6C");
             cpu_read(pc + 2);
-            check(last_cpu_d === 8'hFF, "parada: $FF");
-            check(dut.os_mode == 1, "parada: modo OS tras el JMP ($FFFC)");
+            check(last_cpu_d === 8'h6C, "parada: operando alto $6C");
+            cpu_read(16'h6C6C);
+            check(last_cpu_d === 8'h00, "parada: $6C6C = $00");
+            cpu_read(16'h6C6D);
+            check(last_cpu_d === 8'h80, "parada: $6C6D = $80");
+            check(dut.os_mode == 1, "parada: modo OS tras el JMP ($6C6C)");
+            cpu_read(16'h8000);
+            check(last_cpu_d === 8'hzz && dut.os_mode == 1, "parada: el OS en $8000");
         end
     endtask
 
@@ -168,7 +175,7 @@ module tb_cache5_8k;
         cpu_write(16'h5114, 8'h80);                         // $5114 volvía a estar en $C8 (sin página)
         cpu_write(16'h5100, 8'h03);
 
-        // ---------------------------------------------------------------- CHR como en el 112
+        // ---------------------------------------------------------------- CHR
         cpu_write(16'h5101, 8'h03);
         cpu_write(16'h5130, 8'h01);
         cpu_write(16'h5121, 8'h00);                         // banco 256 = página 32: no está
@@ -192,10 +199,14 @@ module tb_cache5_8k;
         tile_ext(14'h0123, 19'h13123, "ExRAM 1: página 202 -> hueco 9, mitad alta");
         tile_ext(14'h1567, 19'h13567, "ExRAM 1: A12 de la PPU no cuenta (4 KiB)");
         // $5130 = 3 -> banco {3, $15} = $D5 -> página $6A (índice 234): no está
+        cpu_read(16'hE3E0);                                 // (la primera lectura tras el OS ya pasó)
         cpu_write(16'h5130, 8'h03);
         linea;
         tile_ext(14'h0010, 19'h01010, "ExRAM 1: página que falta (hueco 0: el dato no vale)");
-        parada(16'hE400, "ExRAM 1: parada por el tile");
+        cpu_read(16'hE3F0);
+        check(last_cpu_d === 8'hzz && dut.os_mode == 0, "ExRAM 1: sin un opcode seguro no para (podría ser un dato)");
+        cpu_write(16'h0010, 8'h00);
+        parada(16'hE400, "ExRAM 1: parada por el tile, en el opcode tras una escritura");
         ventana(1, 8'hEA, "ExRAM 1: página 234 (bit 7)");
         expect_read(16'h5FE9, 8'hFF, 8'h12, "ExRAM 1: uso de los huecos 9 (el tile de antes) y 12");
         tabla(8'd234, 8'h80 | 8'd10);

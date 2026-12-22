@@ -1,3 +1,5 @@
+> Desde la 1.3.0.63 solo existe el 117.RBF: donde aquí dice 112.RBF es la versión anterior de esta caché, ya retirada.
+
 # 112.RBF: MMC5 con caché de bancos
 
 Para ROM MMC5 (mapper 5) de más de 512 KiB de PRG o de CHR, hasta 1 MiB + 1 MiB (p. ej. el hack

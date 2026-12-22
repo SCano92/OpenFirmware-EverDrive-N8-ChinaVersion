@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""simular_mj.py --rom ACTION52.nes --trabajo DIR [--os OS.BIN] — El multijuego (110.RBF + mj_ovl.s) en el PC.
+"""simular_mj.py --rom ACTION52.nes --trabajo DIR [--os OS.BIN] — El multijuego (112.RBF + mj_ovl.s) en el PC.
 
 Arranca el OS (sin la BIOS: la imagen se pone en la PRG-RAM como la deja ella), abre la ROM desde el menú y sigue a la CPU
-con un modelo del 110.RBF: mapper 228 (registro = dirección de la escritura) y el multijuego de hdl/rtl/n8_os_iface.v
+con un modelo del 112.RBF: mapper 228 (registro = dirección de la escritura) y el multijuego de hdl/rtl/n8_os_iface.v
 (trozo cargado en el reg 144; una lectura de otro trozo = JMP ($FFFC) servido por la FPGA y vuelta al OS con lo
 pendiente en $5FF8-$5FFF). Comprueba:
-  1. el lanzamiento: el 110.RBF, la CHR entera y el trozo 0 en la SRAM, reg 144 = 0;
+  1. el lanzamiento: el 112.RBF, la CHR entera y el trozo 0 en la SRAM, reg 144 = 0;
   2. el reset de Action 52 (STA $8800, chip 1): vuelta, el OS carga el chip 1 y el menú sigue en $FFDD;
   3. un juego de cada chip lanzado con su entrada de la tabla del menú: el OS carga el trozo y el juego corre;
   4. RESET en un juego: el menú del OS, sin nada pendiente.
@@ -28,7 +28,7 @@ rom = pathlib.Path(a.rom).read_bytes()
 PRG = rom[16:16 + rom[4] * 16384]
 CHR = rom[16 + len(PRG):16 + len(PRG) + rom[5] * 8192]
 osbin = pathlib.Path(a.os).read_bytes()
-RBF110 = b'RBF110' + bytes(range(256)) * 8          # el contenido no importa: el modelo lo reconoce por el principio
+RBF112 = b'RBF112' + bytes(range(256)) * 8          # el contenido no importa: el modelo lo reconoce por el principio
 NOMBRE = 'Action 52 (USA) (Unl).nes'
 
 # ------------------------------------------------------------------ la SD
@@ -46,14 +46,14 @@ subprocess.run(['sh', str(RAIZ / 'tools/bios/hacer_sd.sh'), str(img), '32', 'si'
                stdout=subprocess.DEVNULL)
 os.environ['MTOOLS_SKIP_CHECK'] = '1'
 dest = f'{img}@@{8192 * 512}'
-for n, datos in (('EDFC/MAPS/110.RBF', RBF110), ('EDFC/NSFPLAY.BIN', (pathlib.Path(a.os).parent / 'NSFPLAY.BIN').read_bytes()),
+for n, datos in (('EDFC/MAPS/112.RBF', RBF112), ('EDFC/NSFPLAY.BIN', (pathlib.Path(a.os).parent / 'NSFPLAY.BIN').read_bytes()),
                  (NOMBRE, rom)):
     f = t / 'tmp.bin'
     f.write_bytes(datos)
     subprocess.run(['mcopy', '-i', dest, str(f), f'::{n}'], check=True)
 
 
-# ------------------------------------------------------------------ el modelo del 110.RBF
+# ------------------------------------------------------------------ el modelo del 112.RBF
 class N8(Maquina):
     ROJO = True
     def __init__(self, *k, **kw):
@@ -66,8 +66,8 @@ class N8(Maquina):
         self.wa = self.wd = self.pc_ret = self.pedido = 0
         self.vueltas = []          # (trozo pedido, dirección de la escritura, dato, pc)
 
-    def rbf110(self):
-        return bool(self.fpga_cfgs) and bytes(self.fpga_cfgs[-1][:6]) == b'RBF110' and not self.configurando
+    def rbf112(self):
+        return bool(self.fpga_cfgs) and bytes(self.fpga_cfgs[-1][:6]) == b'RBF112' and not self.configurando
 
     def chip(self):
         c = self.ra >> 6
@@ -93,7 +93,7 @@ class N8(Maquina):
             p = (self.ra >> 1) & 0x1F
             b16 = p if self.ra & 1 else (p & 0x1E) | ((a >> 14) & 1)
             return self.prgrom[((b16 << 14) | (a & 0x3FFF)) & ((((self.fpga.get(132, 0) & 0x1F) + 1) << 14) - 1)]
-        if 0x5FF8 <= a <= 0x5FFF and self.mapper == 0xFF and self.rbf110():
+        if 0x5FF8 <= a <= 0x5FFF and self.mapper == 0xFF and self.rbf112():
             return [0x4D if self.pend else 0, self.pedido, self.wa & 0xFF, 0x80 | (self.wa >> 8) & 0x7F, self.wd,
                     self.pc_ret & 0xFF, 0x80 | (self.pc_ret >> 8) & 0x7F, self.trozo][a - 0x5FF8]
         return super().rd(a)
@@ -103,7 +103,7 @@ class N8(Maquina):
             self.ra = (a >> 5) & 0xFF
             self.wa, self.wd = a, v
             return
-        if a == 0x4401 and self.sel == 144 and self.mapper == 0xFF and self.rbf110():
+        if a == 0x4401 and self.sel == 144 and self.mapper == 0xFF and self.rbf112():
             self.trozo = v & 7
             self.pend = 0
         super().wr(a, v)
@@ -143,7 +143,7 @@ m.pad = 0x80
 r = m.correr(40_000_000, lambda m: m.mapper != 0xFF, nmi_cada=9000)
 m.pad = 0
 comprobar(r == 'parada' and m.mapper == 228, f'lanzado: reg 131 = 228 ({r}; pantalla: {[l for l in m.pantalla().splitlines() if l.strip()][-3:]})')
-comprobar(m.rbf110(), 'el FPGA recibe el 110.RBF')
+comprobar(m.rbf112(), 'el FPGA recibe el 112.RBF')
 comprobar(bytes(m.chr) == CHR, 'la CHR entera (512 KiB) en la SRAM CHR')
 comprobar(bytes(m.prgrom) == PRG[:0x80000], 'el trozo 0 (chip 0) en la SRAM PRG')
 comprobar(m.trozo == 0 and m.fpga.get(132) == 31 and m.fpga.get(133) == 63, 'reg 144 = 0, regs 132/133 = 31/63')

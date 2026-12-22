@@ -7,10 +7,10 @@
 #   make clean
 
 RTL  := $(wildcard rtl/*.v)
-TBS  := tb_nrom tb_fase1 tb_mmc3 tb_fase3 tb_fase3b tb_fase3c tb_sonido tb_fase3d tb_n163 tb_fase4 tb_mmc5 tb_mmc5_ext tb_mmc5_spr tb_mmc5_bus tb_snd_mmc5 tb_fase4_rest tb_misc4_direct tb_jy_direct tb_mmc3c_direct tb_fk23c_direct tb_eeprom_direct tb_vrc7_golden tb_pirate_direct tb_fds tb_nsf tb_nsf_vrc7 tb_nsf_fds tb_nsf_niveles tb_nes20 tb_nes20_sub tb_255 tb_fila_roja tb_reset_largo tb_prueba_ss_direct tb_ss_motor tb_vuelta tb_multijuego tb_coolboy_mj tb_m45_mj tb_cache5 tb_cache5_8k tb_cache63 tb_cache176 tb_cache162 tb_ss_mapas
+TBS  := tb_nrom tb_fase1 tb_mmc3 tb_fase3 tb_fase3b tb_fase3c tb_sonido tb_fase3d tb_n163 tb_fase4 tb_mmc5 tb_mmc5_ext tb_mmc5_spr tb_mmc5_bus tb_snd_mmc5 tb_fase4_rest tb_misc4_direct tb_jy_direct tb_mmc3c_direct tb_fk23c_direct tb_eeprom_direct tb_vrc7_golden tb_pirate_direct tb_fds tb_nsf tb_nsf_vrc7 tb_nsf_fds tb_nsf_niveles tb_nes20 tb_nes20_sub tb_255 tb_fila_roja tb_reset_largo tb_prueba_ss_direct tb_ss_motor tb_vuelta tb_multijuego tb_coolboy_mj tb_m45_mj tb_parada117 tb_cache5_8k tb_cache63 tb_cache176 tb_cache162 tb_ss_mapas
 OUT  := out
 QDIR := quartus
-RBFS := 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 254 255
+RBFS := 100 101 102 103 104 105 106 107 108 109 111 112 113 114 115 116 117 254 255
 
 # Quartus: se usa el del PATH si existe; si no, la instalación por defecto en ~/altera
 QUARTUS_ROOTDIR ?= $(HOME)/altera/13.0sp1/quartus
@@ -26,14 +26,14 @@ $(OUT)/%.vvp: sim/%.v sim/tb_bus.vh $(wildcard sim/*.vh) $(RTL)
 	@mkdir -p $(OUT)
 	iverilog -g2005 -Wall -I sim -o $@ $< $(RTL)
 
-# El 110.RBF (prueba de la vuelta suave al OS) se simula con su macro.
+# El 112.RBF (multijuego del 228 y prueba de la vuelta suave al OS) se simula con su macro.
 $(OUT)/tb_vuelta.vvp: sim/tb_vuelta.v sim/tb_bus.vh $(RTL)
 	@mkdir -p $(OUT)
-	iverilog -g2005 -Wall -DN8_RBF_110 -I sim -o $@ $< $(RTL)
+	iverilog -g2005 -Wall -DN8_RBF_112 -I sim -o $@ $< $(RTL)
 
 $(OUT)/tb_multijuego.vvp: sim/tb_multijuego.v sim/tb_bus.vh $(RTL)
 	@mkdir -p $(OUT)
-	iverilog -g2005 -Wall -DN8_RBF_110 -I sim -o $@ $< $(RTL)
+	iverilog -g2005 -Wall -DN8_RBF_112 -I sim -o $@ $< $(RTL)
 
 # El 111.RBF (multijuego COOLBOY) con la suya.
 $(OUT)/tb_coolboy_mj.vvp: sim/tb_coolboy_mj.v sim/tb_bus.vh $(RTL)
@@ -45,13 +45,12 @@ $(OUT)/tb_m45_mj.vvp: sim/tb_m45_mj.v sim/tb_bus.vh $(RTL)
 	@mkdir -p $(OUT)
 	iverilog -g2005 -Wall -DN8_RBF_114 -I sim -o $@ $< $(RTL)
 
-# El 112.RBF (MMC5 con la caché de bancos) con la suya.
-$(OUT)/tb_cache5.vvp: sim/tb_cache5.v sim/tb_bus.vh $(RTL)
-	@mkdir -p $(OUT)
-	iverilog -g2005 -Wall -DN8_RBF_112 -I sim -o $@ $< $(RTL)
-
 # El 117.RBF (MMC5 con la caché de páginas de 8 KiB) con la suya.
 $(OUT)/tb_cache5_8k.vvp: sim/tb_cache5_8k.v sim/tb_bus.vh $(RTL)
+	@mkdir -p $(OUT)
+	iverilog -g2005 -Wall -DN8_RBF_117 -I sim -o $@ $< $(RTL)
+
+$(OUT)/tb_parada117.vvp: sim/tb_parada117.v sim/tb_bus.vh $(RTL)
 	@mkdir -p $(OUT)
 	iverilog -g2005 -Wall -DN8_RBF_117 -I sim -o $@ $< $(RTL)
 
