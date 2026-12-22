@@ -12,8 +12,8 @@ BIOS del cartucho lee de la tarjeta sale de este repositorio (nada de Krikzz).
   SD/EDFC/MAPS/107.RBF        el reproductor NSF (hdl/out): mapper 31 con los chips de sonido y los niveles de canal
   SD/EDFC/MAPS/108.RBF        el reproductor NSF con el VRC7 (hdl/out), para los NSF que solo declaran ese chip
   SD/EDFC/MAPS/109.RBF        el reproductor NSF con el FDS (hdl/out), para los NSF que declaran ese chip
-  SD/EDFC/MAPS/111-117.RBF    los del fork (hdl/out): multijuegos (111 COOLBOY, 112 Action 52, 114 mapper 45) y cachés de bancos
-                              (117 MMC5, 113 mapper 63, 115 mapper 176, 116 mapper 162)
+  SD/EDFC/MAPS/111-118.RBF    los del fork (hdl/out): multijuegos (111 COOLBOY, 112 Action 52, 114 mapper 45) y cachés de bancos
+                              (117 MMC5, 113 mapper 63, 115 mapper 176, 116 mapper 162, 118 mapper 256)
   SD/EDFC/MAPS/254.RBF        el Famicom Disk System (hdl/out; la BIOS FDS la pone el usuario: EDFC/DISKSYS.ROM)
   SD/EDFC/MAPROUT.BIN         mapper -> RBF, generado desde n8_top.v (con el 254 -> 254.RBF)
   SD/EDFC/SAVE/               carpeta vacía para las partidas (el OS la crea si falta)
@@ -35,7 +35,7 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-RBFS = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 117, 254, 255]
+RBFS = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 111, 112, 113, 114, 115, 116, 117, 118, 254, 255]
 
 
 def git(*a):

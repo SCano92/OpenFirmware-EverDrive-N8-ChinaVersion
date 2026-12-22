@@ -281,3 +281,26 @@ Vale para todas las paradas (111 a 117).
   pantalla con los gráficos bien, de 2 a 3,5 s al lanzarlos y sin paradas jugando. Contra 2 (el 1) se queda en negro, también
   sin la caché. El 160-in-1 conserva su arreglo (probado solo con una ROM de prueba que imita su lanzador).
 - El OS 1.3.0.66 y el 115.RBF nuevo van juntos: con el 115 de antes, `$5FFC` y `$5FF4` no son esto.
+- **En la consola** (dic. 2026): el «23 plus 222-in-1» funciona; Contra 2, en negro como en EmuDrive.
+
+## 118.RBF: mapper 256, OneBus (1.3.0.67, «100-in-1 Arcade Action II» y «100-in-1 D-CAT8»)
+
+Son multijuegos de las consolas VT02/VT03 (una NES en un chip): el programa y los gráficos salen de la misma ROM, de 4 y
+8 MiB, y caben en la SRAM del N8 solo por partes.
+
+- **Dos cachés** (`mapper_onebus_cache.v`): 32 huecos de 8 KiB para la PRG y otros 32 para la CHR, cada una con su tabla
+  por los 8 bits bajos de la página; los bits 6-5 de la entrada son el bloque de 2 MiB. El reg 148 elige la tabla que
+  escribe el OS.
+- **Una sola parada por juego.** El tamaño del banco interior (`$410B` y `$201A`) dice cuánto ocupa el juego elegido: el OS
+  (`onebus_ovl.inc`) carga su ventana entera (hasta 128 KiB de cada) y mira en `$5FE8-$5FEA` si falta algo más antes de
+  volver.
+- **Los vectores.** El lanzador, en la RAM, escribe los registros con un bucle y salta con `JMP ($FFFC)`. Si la página del
+  vector falta, la FPGA lo da como `$8000`, para ahí y la vuelta es a `$5FF8`, donde sirve `JMP` al mismo vector. Vale
+  igual para la NMI y la IRQ.
+- **ROM que admite:** `.unif` (placas OneBus y DANCE) o NES 2.0 mapper 256, de 1, 2, 4 u 8 MiB justos y sin CHR aparte.
+- **Lo que no hay en una NES:** la segunda APU (`$4020-$402F`) y los gráficos de 4 bits del VT03. En el menú del Arcade
+  Action II faltan las voces de música que usan esa segunda APU.
+- El OS 1.3.0.67 y el 118.RBF van juntos. `mj_copiar`, `mj_tz` y `mj_nada` están en `mj_copia.inc`, que incluyen las dos
+  ranuras de overlay.
+- **Pruebas.** `tb_onebus`; en EmuDrive con el OS de verdad y la microSD «real», 50 lanzamientos de cada multijuego: todos
+  llegan a su pantalla con los gráficos bien, cargan en 0,6 a 4 s y no paran jugando. En la consola, pendiente.

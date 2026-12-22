@@ -28,7 +28,7 @@
 ; Desde la 1.3.0.43 el MMC5 grande va al 117.RBF (CACHE = 2): la PRG en páginas de 8 KiB (64 huecos), y el contenido de la
 ; caché se guarda en EDFC/CACHE/<juego>.sc5 (hasta la 1.3.0.43, en EDFC/SAVE) para empezar con él la vez siguiente
 ; (c5_inicial5, c5_perfil_abrir/grabar).
-; mj_validar (desde leer_cabecera; en cb_ovl.s, ranura $81, desde la 1.3.0.64) dice qué RBF juega una ROM grande: 111, 112, 113, 114, 115, 116 o 117 (l_grande), o L_TAM.
+; mj_validar (desde leer_cabecera; en cb_ovl.s, ranura $81, desde la 1.3.0.64) dice qué RBF juega una ROM grande: del 111 al 118 (l_grande), o L_TAM.
 ;
 ; 115.RBF (el 176, FK23C, de más de 512 KiB, hasta 4 MiB, con CHR-RAM): la caché del 113 (c176_inicial). El Super Mario
 ; 160-in-1 (submapper 3, JX9003B) copia sus gráficos desde un lanzador en la RAM que cambia de banco (rutina $0300) y lee
@@ -50,6 +50,7 @@
         .import bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, l_prg16, l_chr8, r_ini, l_prg_hi
         .import l_grande, l_trainer, l_cfg, mj_cb, mj_cbf
         .export mj_p176, mj_ven, c5_pagina, c5_hueco, c5_mano, c5_bit, c176_n, c176_lo, c176_t, c176_b, m45_mitad
+        .export mj_ini, mj_upd, mj_ups, mj_salto, mj_n
         .export mj_prg16, mj_chr8, c5_pag, c5_i, pf_guarda
         .import pt_buscar, crear, pt_carp, pt_lba, pt_corto, pt_nom, pt_len, pt_lfn, pt_hallada, pt_col, pt_tam, pt_clus
         .import pt_sect_nueva, pt_eep, clus_a_lba, dir_lba, leer_sector, grabar_sector, sector
@@ -249,30 +250,6 @@ mj_chr:
         sec
         rts
 
-; Todo a cero salvo los bytes del sector que se saltan hasta los datos: los 16 de la cabecera de un .nes (mj_upd; UNIF:
-; donde empieza el bloque PRG0, o CHR0 en u_copiar). Suma a mj_salto los sectores de antes de los datos (mj_ups: con un
-; .nes, 0).
-mj_nada:
-        lda     #0
-        sta     prg_rest
-        sta     prg_rest+1
-        sta     prg_rest+2
-        sta     chr_rest
-        sta     chr_rest+1
-        sta     chr_rest+2
-        lda     mj_upd
-        sta     saltar
-        lda     mj_upd+1
-        sta     saltar+1
-        clc
-        lda     mj_salto
-        adc     mj_ups
-        sta     mj_salto
-        lda     mj_salto+1
-        adc     mj_ups+1
-        sta     mj_salto+1
-        rts
-
 ; UNIF de 512 KiB de PRG o menos (desde mjo_inicial; no es un multijuego: mj_ok = 0): la PRG a la SRAM PRG y la CHR a la
 ; SRAM CHR, cada una desde su bloque del archivo. Acarreo = 1 y A = L_SD si falla.
 u_copiar:
@@ -327,41 +304,6 @@ u_copiar:
 @fin:   clc
         rts
 @mal:   jmp     mj_err
-
-; tz (los trozos de `bloque`, lanzar.s) para que uno empiece en el byte A + 256 X del bloque (0-511): los datos que se
-; copian empiezan ahí, y los cambios de banco caen también ahí. Con 16 (un .nes), 16, 256 y 240.
-mj_tz:  cpx     #0
-        bne     @alto
-        tay
-        beq     @cero
-        sta     tz                      ; 1-255: A, 256, 256 - A
-        lda     #0
-        sta     tz+1
-        sec
-        sbc     tz
-        sta     tz+2
-        rts
-@cero:  lda     #128                    ; 0: 128, 128, 256
-        sta     tz
-        sta     tz+1
-        lda     #0
-        sta     tz+2
-        rts
-@alto:  tay
-        beq     @c256
-        sta     tz+1                    ; 257-511: 256, A, 256 - A
-        lda     #0
-        sta     tz
-        sec
-        sbc     tz+1
-        sta     tz+2
-        rts
-@c256:  lda     #0                      ; 256: 256, 128, 128
-        sta     tz
-        lda     #128
-        sta     tz+1
-        sta     tz+2
-        rts
 
 ; A = trozo: lo copia a la SRAM PRG (desde 0x00000) y escribe el reg 144. Acarreo = 1 si falla.
 mj_trozo:
@@ -435,129 +377,7 @@ mj_trozo:
 @mal:   sec
         rts
 
-; Busca el sector mj_salto del archivo y copia desde ahí con `bloque` hasta que no falte nada (saltar, prg_rest y
-; chr_rest a cero). Acarreo = 1 si falla.
-mj_copiar:
-        lda     saltar                  ; los trozos de `bloque` según dónde empiezan los datos (al acabar, otra vez los de
-        ldx     saltar+1                ; un .nes: mj_fin)
-        jsr     mj_tz
-        jsr     mj_copia
-mj_fin: php
-        pha
-        lda     #16
-        sta     tz
-        lda     #0
-        sta     tz+1
-        lda     #240
-        sta     tz+2
-        pla
-        plp
-        rts
-mj_copia:
-        ldx     #3
-@c:     lda     mj_ini,x
-        sta     arch_ini,x
-        dex
-        bpl     @c
-        jsr     tramo_ini
-@tramo: jsr     tramo_sig
-        bcc     :+
-        jmp     @mal
-:       lda     tr_n                    ; sectores del tramo = clústeres x sectores por clúster
-        sta     mj_n
-        lda     tr_n+1
-        sta     mj_n+1
-        lda     #0
-        sta     mj_n+2
-        ldx     fat_desp
-        beq     @lba
-@x:     asl     mj_n
-        rol     mj_n+1
-        rol     mj_n+2
-        dex
-        bne     @x
-@lba:   lda     mj_n+2                  ; más de 65535 sectores: el primero que se copia está aquí seguro
-        bne     @aqui
-        lda     mj_salto                ; ¿el primer sector que se copia está en este tramo?
-        cmp     mj_n
-        lda     mj_salto+1
-        sbc     mj_n+1
-        bcc     @aqui
-        sta     mj_salto+1              ; no: saltar el tramo entero
-        lda     mj_salto
-        sbc     mj_n
-        sta     mj_salto
-        lda     tr_fin
-        beq     @tramo
-        jmp     @mal
-@aqui:  clc                             ; sí: empezar en tr_lba + mj_salto
-        lda     tr_lba
-        adc     mj_salto
-        sta     sd_lba
-        lda     tr_lba+1
-        adc     mj_salto+1
-        sta     sd_lba+1
-        lda     tr_lba+2
-        adc     #0
-        sta     sd_lba+2
-        lda     tr_lba+3
-        adc     #0
-        sta     sd_lba+3
-        sec                             ; bloques = sectores del tramo desde ahí (como mucho 65535: con eso basta)
-        lda     mj_n
-        sbc     mj_salto
-        sta     lz_bloques
-        lda     mj_n+1
-        sbc     mj_salto+1
-        sta     lz_bloques+1
-        lda     mj_n+2
-        sbc     #0
-        beq     :+
-        lda     #$FF
-        sta     lz_bloques
-        sta     lz_bloques+1
-:       lda     #0
-        sta     mj_salto
-        sta     mj_salto+1
-        jsr     sd_multi_ini
-        bcs     @mal
-        lda     #2                      ; ráfaga y tarjeta seleccionada; el dato SPI en $4401
-        sta     REG_SEL
-        lda     sd_base
-        ora     #%00000100
-        sta     REG_DAT
-        lda     #0
-        sta     REG_SEL
-@bloque:
-        jsr     bloque
-        bcs     @parar
-        lda     saltar
-        ora     saltar+1
-        ora     prg_rest
-        ora     prg_rest+1
-        ora     prg_rest+2
-        ora     chr_rest
-        ora     chr_rest+1
-        ora     chr_rest+2
-        beq     @todo
-        lda     lz_bloques
-        bne     :+
-        dec     lz_bloques+1
-:       dec     lz_bloques
-        lda     lz_bloques
-        ora     lz_bloques+1
-        bne     @bloque
-        jsr     sd_parar
-        lda     tr_fin
-        bne     @mal
-        jmp     @tramo
-@todo:  jsr     sd_parar
-        clc
-        rts
-@parar: jsr     sd_parar
-@mal:   sec
-        rts
-
+        .include "mj_copia.inc"         ; mj_nada, mj_tz, mj_copiar
 ;
 ; ---------------------------------------------------------------------------------------------------- 114: m45_parche
 ; Con el trozo 0 ya en la SRAM (desde 0x00000): si es el menú del Mario Party Unl sin convertir, le hace en la SRAM (no
@@ -1079,7 +899,8 @@ c5_indice:
         rts
 
 ; Z = 1 si el juego va con la caché: el MMC5 (117.RBF), el 63 (113.RBF), el 176 (115.RBF) o el 162 (116.RBF)
-c5_es:  lda     mj_mapper
+c5_es:  lda     mj_mapper               ; (0: el 256, OneBus, 118.RBF)
+        beq     :+
         cmp     #5
         beq     :+
         cmp     #162
@@ -1089,9 +910,17 @@ c5_es:  lda     mj_mapper
         cmp     #63
 :       rts
 
+ob_ir:  jsr     c5_cb                   ; 118.RBF (OneBus): todo en cb_ovl.s; el fallo, en c5_bit
+        lda     c5_bit
+        lsr
+        rts
+
 c5_inicial:
-        lda     mj_mapper               ; el 63 y el 176: solo PRG (aparte)
-        cmp     #176
+        lda     mj_mapper
+        bne     :+
+        lda     #6                      ; ob_inicial
+        bne     ob_ir
+:       cmp     #176                    ; el 63 y el 176: solo PRG (aparte)
         bne     :+
         jmp     c176_inicial
 :       cmp     #63
@@ -1584,12 +1413,8 @@ c5_x32: ldx     #5
 c5_cargar:
         stx     c5_hueco
         ldx     mj_mapper               ; el 63 y el 176: todo PRG (páginas 0-255)
-        cpx     #63
-        beq     @prg
-        cpx     #176
-        beq     @prg
-        cpx     #162
-        beq     @prg
+        cpx     #5
+        bne     @prg
         cmp     #$80                    ; ¿CHR? (bit 7 de la página; stx no toca los indicadores)
         bcc     @prg
         jmp     @chr
@@ -1698,8 +1523,11 @@ c5_cargar:
 ; La página que falta ($5FF9, ya en mj_ven): un hueco con el reloj, fuera de la tabla lo que había, la copia y la tabla.
 ; Acarreo = 1 si falla.
 c5_falta:
-        lda     mj_mapper               ; el MMC5 (117): `sector` = el perfil con sus grupos, y el grupo (c5_gleer)
-        cmp     #5
+        lda     mj_mapper
+        bne     :+
+        lda     #7                      ; ob_falta
+        jmp     ob_ir
+:       cmp     #5                      ; el MMC5 (117): `sector` = el perfil con sus grupos, y el grupo (c5_gleer)
         bne     :+
         jsr     c5_gleer
 :       ldx     #15                     ; los bits de uso
@@ -1966,7 +1794,6 @@ mjo_recargar:
         and     #$3F
         cmp     mj_ven+6                ; el trozo que ya está en la SRAM ($5FFF; el 45 y el 268 lo piden desde la RAM:
         bne     @copia                  ; los menús parcheados): solo el reg 144 (borra lo pendiente), sin copiarlo
-        bne     @copia
         sta     mj_pedido
         ldx     #REG_TROZO
         stx     REG_SEL

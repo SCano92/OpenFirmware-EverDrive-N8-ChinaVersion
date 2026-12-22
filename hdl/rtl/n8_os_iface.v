@@ -84,7 +84,9 @@ module n8_os_iface (
     input  wire        c_ram,       // 113.RBF: la falta que deja una escritura hecha desde la RAM vuelve a la RAM
     input  wire        c_ram5,      // 115.RBF: también cuentan como escritura de banco las de $5000-$5FFF
     input  wire        c_gan,       // 115.RBF (1.3.0.66): el gancho de $5FF4 y c_info (ver más abajo)
-    input  wire [7:0]  c_info,      // 115: lo que lee el OS en $5FFC en una parada
+    input  wire        c_vj,        // 118.RBF (1.3.0.67): los vectores por $5FF8 y los registros del OneBus (ver más abajo)
+    output reg         c_lado,      // 118: la tabla que escribe el OS (reg 148): 0 PRG, 1 CHR
+    input  wire [7:0]  c_info,      // 115 y 118: lo que lee el OS en $5FFC en una parada
     input  wire        c_op,        // 117.RBF: la parada, solo al empezar una instrucción (ver más abajo)
     input  wire        c_miss_a,    // 113.RBF: la ventana de esta dirección tiene su página fuera
     input  wire        c_miss,      // un registro de banco en uso apunta a una página que no está en la SRAM
@@ -109,6 +111,7 @@ module n8_os_iface (
     localparam R_FILA_ROJA = 8'd142;
     localparam R_C_IDX     = 8'd145;   // caché (117.RBF): índice de la tabla
     localparam R_C_VAL     = 8'd146;   // caché: dato de la tabla (bit 7 = cargada, bits 5-0 = hueco); el índice avanza
+    localparam R_C_LADO    = 8'd148;   // 118: la tabla de la caché que se escribe (bit 0: 0 PRG, 1 CHR)
     localparam R_C_REF     = 8'd147;   // caché: borrar los bits de uso
     // El 144 lo comparten el multijuego (111/117.RBF: trozo cargado) y los save states (100-106 y 254: el gancho). No
     // chocan: el OS solo escribe el del multijuego con el 111/112 y el de los save states con los RBF que llevan el motor
@@ -242,6 +245,8 @@ module n8_os_iface (
     reg [14:0] c_rpc, c_ea;
     reg       g_on, c_suc, c_vd;       // 115 (c_gan): ver más abajo
     reg [7:0] mj_info;
+    reg       j_v;                     // 118 (c_vj)
+    reg [1:0] c_vb;
     reg [7:0] c_rpag;
     reg [14:0] mj_wa, mj_pc;
     reg [7:0] mj_wd;
@@ -250,7 +255,7 @@ module n8_os_iface (
         vs_st = 2'd0; mj_trozo = 6'd0; mj_pedido = 8'd0; mj_pend = 1'b0; mj_vuelta = 1'b0; mj_pet = 1'b0;
         mj_wa = 15'd0; mj_pc = 15'd0; mj_wd = 8'd0;
         c_ult_rw = 1'b0; c_ult_w = 1'b0; c_rm = 1'b0; c_rpc = 15'd0; c_rpag = 8'd0; c_esp = 1'b0; c_ea = 15'd0;
-        g_on = 1'b0; mj_info = 8'd0; c_suc = 1'b0; c_vd = 1'b0;
+        g_on = 1'b0; mj_info = 8'd0; c_suc = 1'b0; c_vd = 1'b0; j_v = 1'b0; c_vb = 2'd0; c_lado = 1'b0;
     end
     wire vs_win  = vs_on && !os_mode && romsel_n && wr && (cpu_a == 15'h5FF0);
     wire vs_lee  = (vs_st != 2'd0) && !romsel_n && cpu_rw && (!c_esp || cpu_a == c_ea + 15'd1);
@@ -323,7 +328,12 @@ module n8_os_iface (
     // leído ya algo de una ventana sin su página (c_suc). Un JMP ($FFFC) desde la RAM lee el vector: si su página falta, la
     // FPGA da $8000 y para en ese opcode (c_vd), con la vuelta a c_rpc. Con c_rm la parada pide lo que falta en ese momento,
     // no lo primero que faltó (los bancos de en medio no se usan), y si ya no falta nada, y no hay c_suc, se olvida.
-    wire c_vec = c_gan && mj_on && !os_mode && !romsel_n && cpu_rw && vector && c_rm && c_miss_a && !j_on;
+    wire c_vec = c_gan && mj_on && !os_mode && !romsel_n && cpu_rw && vector && (c_rm || c_vj) && c_miss_a && !j_on;
+    // 118.RBF (c_vj, 1.3.0.67): un vector ($FFFA-$FFFF) cuya página falta se lee como $8000 y la parada, en ese opcode,
+    // vuelve a $5FF8, donde la FPGA sirve JMP (vector): la CPU sigue como si lo leyera entonces, con sus registros y su
+    // pila (en el 115 la vuelta repite el lanzador desde la primera falta; el del OneBus es un bucle con X y no vale).
+    wire v_lee = c_vj && mj_on && !os_mode && romsel_n && cpu_rw && (cpu_a[14:2] == 13'h17FE);   // $5FF8-$5FFB
+    wire [7:0] v_dout = (cpu_a[1:0] == 2'd0) ? 8'h6C : (cpu_a[1:0] == 2'd1) ? {5'b11111, c_vb, 1'b0} : 8'hFF;
     wire g_lee = c_gan && mj_on && !os_mode && romsel_n && cpu_rw && (cpu_a[14:2] == 13'h17FD);   // $5FF4-$5FF7
     wire g_ini = g_lee && (cpu_a[1:0] == 2'd0) && c_dec;
     wire g_fin = g_lee && (cpu_a[1:0] == 2'd2) && g_on;
@@ -352,8 +362,8 @@ module n8_os_iface (
             default: mj_dato = {2'd0, mj_trozo};
         endcase
     end
-    assign vs_doe  = vs_lee || mj_falta || mj_ven || c_ven || j_doe || k_doe || g_lee || c_vec;
-    assign vs_dout = mj_ven ? mj_dato : c_ven ? c_ref : j_doe ? j_dout : k_doe ? k_dout : g_lee ? g_dout : c_vec ? (cpu_a[0] ? 8'h80 : 8'h00) :
+    assign vs_doe  = vs_lee || mj_falta || mj_ven || c_ven || j_doe || k_doe || g_lee || c_vec || v_lee;
+    assign vs_dout = mj_ven ? mj_dato : c_ven ? c_ref : j_doe ? j_dout : k_doe ? k_dout : g_lee ? g_dout : c_vec ? (cpu_a[0] ? 8'h80 : 8'h00) : v_lee ? v_dout :
                      (mj_falta || vs_st == 2'd1) ? 8'h6C : (vs_st == 2'd2) ? 8'hFC : 8'hFF;
 
     always @(negedge m2) begin
@@ -361,7 +371,7 @@ module n8_os_iface (
         if (map_reset || os_mode)
             j_on <= 1'b0;
         else if (j_ini) begin
-            j_on <= 1'b1; j_pt <= 1'b0; j_n <= 3'd1; j_ult <= a16; j_a0 <= a16; j_ped <= mj_hi; j_inf <= c_info; j_req <= c_req;
+            j_on <= 1'b1; j_pt <= 1'b0; j_n <= 3'd1; j_ult <= a16; j_a0 <= a16; j_ped <= mj_hi; j_inf <= c_info; j_req <= c_req; j_v <= c_vj && c_vd;
         end else if (j_sig) begin
             j_n <= j_n + 3'd1; j_ult <= a16;
         end else if (j_plo)
@@ -420,13 +430,15 @@ module n8_os_iface (
         if (mj_cache && !os_mode && !c_rm && romsel_n && wr && cpu_a[14:13] == 2'b01 && cpu_a[2:0] == 3'd1)
             ppu_mask_j <= cpu_d;                            // 117: PPUMASK del juego
         c_ult_rw <= mj_on && !os_mode && wr &&              // 113: este ciclo, escritura de banco
-                    (!romsel_n || (c_ram5 && cpu_a[14:12] == 3'b101));   // 115: y los registros $5xxx del FK23C
+                    (!romsel_n || (c_ram5 && cpu_a[14:12] == 3'b101) ||
+                     (c_vj && (cpu_a[14:4] == 11'h410 || cpu_a[14:4] == 11'h201)));   // 115: y los registros $5xxx del FK23C
         c_ult_w  <= wr && !(romsel_n && cpu_a[14:8] == 7'h01);   // escritura que no es de la pila
         g_on <= g_ini || (g_on && g_lee && cpu_a[1:0] == 2'd1);
         c_vd <= c_vec;
+        if (c_vec) c_vb <= cpu_a[2:1];
         if (map_reset || os_mode || !c_gan)
             c_suc <= 1'b0;
-        else if (c_vec || (c_rm && j_on && !(j_sig || j_plo || j_phi)))
+        else if ((c_vec && !c_vj) || (c_rm && j_on && !(j_sig || j_plo || j_phi)))
             c_suc <= 1'b1;                                  // la lectura con $6C (o el vector) era un dato
         if (map_reset || os_mode || (c_gan && c_rm && !c_miss && !c_suc))
             c_rm <= 1'b0;
@@ -439,6 +451,7 @@ module n8_os_iface (
             if (reg_sel == R_C_IDX) c_idx <= cpu_d;
             if (reg_sel == R_C_VAL) begin c_wa <= c_idx; c_wd <= cpu_d; c_wtog <= ~c_wtog; c_idx <= c_idx + 8'd1; end
             if (reg_sel == R_C_REF) c_clrtog <= ~c_clrtog;
+            if (reg_sel == R_C_LADO) c_lado <= cpu_d[0];
         end
         if (mj_on && !os_mode && !romsel_n && wr) begin     // la última escritura en $8000-$FFFF del juego
             mj_wa <= cpu_a;
@@ -458,12 +471,12 @@ module n8_os_iface (
             mj_vuelta <= 1'b1;
             mj_pet    <= c_rm;
         end else if (j_phi) begin                           // 111: la vuelta por $6C6C
-            mj_pc     <= (c_gan && c_suc) ? c_rpc : (j_n == 3'd4) ? j_a0[14:0] + 15'd1 : j_a0[14:0];
+            mj_pc     <= j_v ? 15'h5FF8 : (c_gan && c_suc) ? c_rpc : (j_n == 3'd4) ? j_a0[14:0] + 15'd1 : j_a0[14:0];
             mj_pedido <= c_gan ? j_req : {2'd0, j_ped};
             mj_info   <= j_inf;
             mj_pend   <= 1'b1;
             mj_vuelta <= 1'b0;
-            mj_pet    <= c_gan && c_suc;
+            mj_pet    <= j_v || (c_gan && c_suc);
         end else if (k_phi) begin                           // 117: igual; un opcode de la WRAM, tal cual (bit 15 = 0)
             mj_pc     <= k_a0[14:0];
             mj_pedido <= k_ped;

@@ -43,6 +43,8 @@ $(B)/ss.o $(B)/ss_res.o: src/ss.inc
 # Las tablas de reposición de cada mapper (save states, fase 3): ss_tablas.py desde tools/bios/ss_mapas.py.
 $(B)/ss_tablas.inc: herramientas/ss_tablas.py ../tools/bios/ss_mapas.py | $(B)
 	python3 -I herramientas/ss_tablas.py $@
+$(B)/cb_ovl.o: src/onebus_ovl.inc src/mj_copia.inc
+$(B)/mj_ovl.o: src/mj_copia.inc
 $(B)/ss.o: $(B)/ss_tablas.inc
 $(B)/ss_res.o: $(B)/ss_textos.inc
 

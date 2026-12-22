@@ -37,6 +37,7 @@
 `ifndef N8_RBF_114
 `ifndef N8_RBF_115
 `ifndef N8_RBF_116
+`ifndef N8_RBF_118
 `ifndef N8_RBF_120
 `define N8_RBF_100
 `define N8_RBF_101
@@ -66,9 +67,10 @@
 `endif
 `endif
 `endif
+`endif
 
 // N8_SS: el motor de los save states (ss_motor.v) va en los RBF de juegos (100-106) y en el del FDS (254); no en los del
-// reproductor NSF (107-109), los del fork (111-117), el de prueba de los save states (120; el 110 del autor) ni el
+// reproductor NSF (107-109), los del fork (111-118), el de prueba de los save states (120; el 110 del autor) ni el
 // del OS (255). Sin macro de RBF (simulación) va también. Va antes del bloque de N8_C5, que define N8_RBF_103 (el MMC5
 // con la caché no lleva el motor: no cabría con él).
 `ifdef N8_RBF_100
@@ -219,6 +221,12 @@ module n8_top (
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
     assign      mj_on = ({mapper_hi, mapper_os} == 12'd162);
+`elsif N8_RBF_118
+    // 118.RBF: el mapper 256 (OneBus, VT02/VT03, multijuegos de hasta 8 MiB) con dos cachés (docs/multijuego.md).
+    assign      mj_rbf = 1'b1;
+    assign      mj_ext = 1'b0;
+    wire        vs_on = 1'b0;
+    assign      mj_on = ({mapper_hi, mapper_os} == 12'd256);
 `else
     assign      mj_ext = 1'b0;
     wire        vs_on = 1'b0;
@@ -229,6 +237,7 @@ module n8_top (
     // escribe la tabla (c_wa/c_wd/c_wtog) y lee los bits de uso (c_ref) en el modo OS.
     wire        mj_cache, c_miss, c_miss_a, c_wtog, c_clrtog;
     wire [7:0]  c_req, c_ref, c_wa, c_wd;
+    wire        c_lado;
 `ifdef N8_C5
     assign      mj_cache = 1'b1;
     assign      c_miss_a = 1'b0;
@@ -239,6 +248,9 @@ module n8_top (
     wire [7:0]  c_info;
 `elsif N8_RBF_116
     assign      mj_cache = 1'b1;
+`elsif N8_RBF_118
+    assign      mj_cache = 1'b1;
+    wire [7:0]  c_info;
 `else
     assign      mj_cache = 1'b0;
     assign      c_miss_a = 1'b0;
@@ -269,6 +281,8 @@ module n8_top (
         .c_ram(1'b1), .c_ram5(1'b1), .c_miss_a(c_miss_a),
 `elsif N8_RBF_116
         .c_ram(1'b1), .c_ram5(1'b1), .c_miss_a(c_miss_a),
+`elsif N8_RBF_118
+        .c_ram(1'b1), .c_ram5(1'b0), .c_miss_a(c_miss_a),
 `else
         .c_ram(1'b0), .c_ram5(1'b0), .c_miss_a(1'b0),
 `endif
@@ -278,11 +292,13 @@ module n8_top (
         .c_op(1'b0),
 `endif
 `ifdef N8_RBF_115
-        .c_gan(1'b1), .c_info(c_info),                      // 115.RBF: el gancho de $5FF4 y el bloque y el modo en $5FFC
+        .c_gan(1'b1), .c_vj(1'b0), .c_info(c_info),         // 115.RBF: el gancho de $5FF4 y el bloque y el modo en $5FFC
+`elsif N8_RBF_118
+        .c_gan(1'b1), .c_vj(1'b1), .c_info(c_info),         // 118.RBF: además, los vectores por $5FF8
 `else
-        .c_gan(1'b0), .c_info(8'd0),
+        .c_gan(1'b0), .c_vj(1'b0), .c_info(8'd0),
 `endif
-        .mj_cache(mj_cache), .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref),
+        .c_lado(c_lado), .mj_cache(mj_cache), .c_miss(c_miss), .c_req(c_req), .c_ref(c_ref),
         .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog)
     );
 
@@ -766,6 +782,20 @@ module n8_top (
         .congelar(os_mode), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
         .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_ref(c_ref) );
 `endif
+`ifdef N8_RBF_118
+    // 118.RBF: el mapper 256 (OneBus) con la caché de la PRG y de la CHR. Los registros solo vuelven al encendido con RESET
+    // (map_reset) y se congelan en el modo OS.
+    wire [26:0] bus_256c;
+    assign bus_256c[26] = 1'b1;
+    assign bus_256c[3]  = 1'b0;
+    mapper_onebus_cache m256c (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .rst(map_reset), .clk(clk),
+        .prg_a(bus_256c[25:17]), .chr_a(bus_256c[16:8]), .prg_rom_en(bus_256c[7]), .prg_ram_en(bus_256c[6]),
+        .prg_wr(bus_256c[5]), .chr_en(bus_256c[4]), .ciram_en(bus_256c[2]), .ciram_a10(bus_256c[1]), .irq(bus_256c[0]),
+        .congelar(os_mode), .c_lado(c_lado), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog), .c_clrtog(c_clrtog),
+        .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_info(c_info), .c_ref(c_ref) );
+`endif
 `ifdef N8_RBF_254
     // 254.RBF: Famicom Disk System (BIOS del usuario parcheada por el OS; docs/fds-diseno.md)
     `N8_MAPPER_DS(mapper_fds, m254, bus_254, do_254, doe_254, snd_254)   // con el sonido del FDS (snd_fds.v)
@@ -909,6 +939,9 @@ module n8_top (
 `endif
 `ifdef N8_RBF_116
             12'd162:                           g = bus_162c;
+`endif
+`ifdef N8_RBF_118
+            12'd256:                           g = bus_256c;
 `endif
 `ifdef N8_RBF_254
             8'd254:                            g = bus_254;

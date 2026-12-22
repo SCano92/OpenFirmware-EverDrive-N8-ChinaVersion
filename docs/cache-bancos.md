@@ -184,3 +184,5 @@ Es el mismo `mapper_mmc5.v` con `CACHE = 2` (macro `N8_RBF_117`, que además def
 - `tb_cache162` (116): encendido en el banco 2, PRG-RAM, paradas al cambiar de banco, registros quietos en el modo OS,
   una secuencia como la del Zelda, CHR automática, espejado y RESET. `tools/unif/simular_z162.py`: el OS real con el
   modelo del 116 frente al juego sin caché, 6500 cuadros con el mando del guion, y la partida guardada y recuperada.
+- `tb_onebus` (118): el vector del encendido sin nada cargado, un lanzador en la RAM con los registros de $4100 y $2010, los
+  registros del MMC3, la falta de dentro de un juego, la NMI con su página fuera, bits de uso, IRQ, espejado y RESET.

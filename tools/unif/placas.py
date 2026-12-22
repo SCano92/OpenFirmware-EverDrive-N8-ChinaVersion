@@ -38,6 +38,7 @@ PLACAS = [
     ("CNROM", 3),
     ("CPROM", 13),
     ("D1038", 59),
+    ("DANCE", 256),
     ("DANCE2000", 518),
     ("DREAMTECH01", 521),
     ("EDU2000", 329),
@@ -155,6 +156,7 @@ PLACAS = [
     ("DRIPGAME", 284),
     ("60311C", 289),
     ("CHINA_ER_SAN2", 19),
+    ("OneBus", 256),
 ]
 
 

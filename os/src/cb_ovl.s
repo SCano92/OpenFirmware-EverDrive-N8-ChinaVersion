@@ -30,6 +30,9 @@
         .import pt_carp, pt_eep, pt_buscar, pt_hallada, pt_col, pt_sect_nueva, crear, pt_tam, pt_clus
         .import clus_a_lba, dir_lba, leer_sector, pt_corto, pt_lfn, pt_len, pt_nom
         .importzp pp, clus, sd_lba, l_mapper, l_n20
+        .import mj_ini, mj_upd, mj_ups, mj_salto, mj_n, bloque, tramo_chr, prg_rest, chr_rest, saltar, banco_prg, banco_chr, tz
+        .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp, arch_ini, sd_multi_ini, sd_parar, sd_base
+        .importzp lz_dst, lz_bloques
         .import fat_spc, l_trainer, l_prg_hi, l_chr8, l_prg16, l_grande
 
 REG_PRG = 128
@@ -50,6 +53,14 @@ cb_p:    .res 2                 ; cb_pocket: dónde se busca
 cb_x:    .res 1                 ; cb_cluster: el byte alto de X0/X1 ($50 con el submapper 1, $60 con el 0)
 mj_cbf:  .res 1                 ; lo que hace la entrada $7010 (mj_cb): 0 = cb_parche, 2-5 = ver cb_entrada (y vuelve a 0)
 fk_t:    .res 1
+ob_inf:  .res 1                 ; 118 (onebus_ovl.inc): lo que falta ($5FEA)
+ob_lado: .res 1                 ; 0 PRG, 1 CHR
+ob_n:    .res 1                 ; páginas de la ventana,
+ob_h:    .res 1                 ; su primer hueco
+ob_pl:   .res 1                 ; y su primera página (8 bits bajos)
+ob_i:    .res 1
+ob_c:    .res 1
+ob_v:    .res 1
 
         .segment "CBOVL"
         ovl_cabecera OVL_CB
@@ -72,7 +83,12 @@ cb_entrada:                             ; mj_cbf: 0 = cb_parche, 2 = c5_perfil_a
 :       cmp     #4
         bne     :+
         jmp     fk_gancho
-:       jmp     fk_ventana
+:       cmp     #6
+        bcs     :+
+        jmp     fk_ventana
+:       bne     :+
+        jmp     ob_inicial              ; 6 y 7: el OneBus (118.RBF)
+:       jmp     ob_falta
 
 ; Con el trozo 0 de un 268 ya en la SRAM: los dos lanzadores conocidos. Otro mapper o nada reconocido: sin cambios.
 cb_parche:
@@ -959,6 +975,8 @@ fk_ind: ldx     #REG_C_IDX              ; índice A de la tabla, y el registro d
         rts
 fk_tam: .byte 0, 16, 8, 1, 2, 0, 0, 0
 
+        .include "onebus_ovl.inc"
+
 ; ---------------------------------------------------------------------------------------------------- mj_validar
 ; Desde leer_cabecera con una ROM grande (l_grande <> 0: PRG de más de 512 KiB o de más de 8 bits, o CHR de más de
 ; 512 KiB). Acarreo = 0 y l_grande = el RBF que la juega; acarreo = 1 y A = L_TAM si ninguno.
@@ -966,12 +984,35 @@ fk_tam: .byte 0, 16, 8, 1, 2, 0, 0, 0
 ;   112: el 228 (iNES); 111: el 268 (NES 2.0); 114: el 45 (iNES; el menú del multijuego parcheado para pedir el trozo
 ;   desde la RAM, como el COOLBOY: en el archivo o, el Mario Party, en la SRAM con m45_parche); los tres con 512 KiB de
 ;   CHR como mucho, salvo el 45 (1 MiB: se copian 512 KiB)
+;   118: el 256 (NES 2.0 o UNIF OneBus), de 1 a 8 MiB, con dos cachés (PRG y CHR)
 ;   113: el 63, 115: el 176 (FK23C) y 116: el 162 (FS304), con CHR-RAM y la caché de bancos
 mjo_validar:
         lda     l_trainer               ; ninguno con «trainer»
         beq     :+
-        jmp     @tam
-:
+@tam0:  jmp     @tam
+:       ldx     #118                    ; el 256 (OneBus): 1, 2, 4 u 8 MiB justos y sin CHR aparte
+        lda     l_mapper
+        bne     @no256
+        lda     l_n20
+        and     #$0F
+        cmp     #1
+        bne     @tam0
+        lda     l_chr8
+        bne     @tam0
+        lda     l_prg_hi
+        beq     @peq
+        cmp     #3
+        bcs     @tam0
+        lda     l_prg16
+        bne     @tam0
+        beq     @g0
+@peq:   lda     l_prg16
+        cmp     #64
+        beq     @g0
+        cmp     #128
+        bne     @tam0
+@g0:    jmp     @g
+@no256:
         ldx     #113                    ; el 63 (Powerful 250-in-1): hasta 255 páginas de 16 KiB, CHR-RAM, con la caché
         lda     l_mapper
         cmp     #63
