@@ -291,6 +291,7 @@ module n8_os_iface (
     //   - la que sigue a una escritura que no es de la pila (la escritura es el último ciclo de su instrucción; ni la de
     //     $2004, que puede ser del DMA de los sprites);
     //   - la que sigue a leer un vector ($FFFA/B, $FFFC/D, $FFFE/F): el primer opcode del manejador;
+    //   - el destino de un salto desde la RAM (r_ope, más abajo);
     //   - la primera tras volver del OS (el JMP del trozo de la pila, en la RAM);
     //   - la repetición de una de esas (el relleno de una interrupción o la CPU parada por un DMA).
     // Es la vuelta por JMP ($6C6C) del 111, con las lecturas repetidas por el DMA del DMC a su valor: k_n = 1 opcode dado,
@@ -305,9 +306,30 @@ module n8_os_iface (
         k_op = 1'b0; k_rep = 1'b0; k_vta = 1'b0; k_vec = 1'b0; c_dec = 1'b0; k_n = 3'd0;
         k_opa = 16'd0; k_ult = 16'd0; k_a0 = 16'd0; c_rq = 8'd0; k_ped = 8'd0;
     end
+    // 117.RBF, desde la 1.3.0.74: y el destino de un JMP, JSR o RTS que se ejecuta en la RAM ($0000-$07FF). Super Mario Bros.
+    // Crossover cambia de banco (STA $5115) desde una rutina en la página de la pila y entra en el banco nuevo con JSR, o
+    // vuelve con RTS: ninguna lectura de la ROM seguía a una escritura, la parada llegaba tarde y el juego ejecutaba lo que
+    // hubiera en el hueco. La FPGA ve los datos de la RAM en el bus: r_h1/r_h2 son los dos últimos bytes leídos de la RAM
+    // (r_ad: seguidos); las lecturas repetidas de un DMA del DMC y la suya ($C000-$FFFF tras una repetida) no cuentan.
+    //   JMP: $4C, bajo, alto.   JSR: $20, bajo, [pila], dos escrituras en la pila, alto.
+    //   RTS: $60, relleno, [pila], [pila+1] = bajo, [pila+2] = alto, relleno en {alto, bajo}; el opcode, en el siguiente.
+    reg  [12:0] r_h1a, r_pa;
+    reg  [7:0]  r_h1, r_h2, r_lo;
+    reg  [15:0] r_ua, r_dst;
+    reg         r_ad, r_h1v, r_go, r_rts, r_rep;
+    reg  [1:0]  r_st;
+    initial begin
+        r_h1a = 13'd0; r_pa = 13'd0; r_h1 = 8'd0; r_h2 = 8'd0; r_lo = 8'd0; r_ua = 16'd0; r_dst = 16'd0;
+        r_ad = 1'b0; r_h1v = 1'b0; r_go = 1'b0; r_rts = 1'b0; r_rep = 1'b0; r_st = 2'd0;
+    end
+    wire r_ram = romsel_n && cpu_rw && (cpu_a[14:13] == 2'b00);
+    wire r_pil = romsel_n && (cpu_a[14:8] == 7'h01);
+    wire r_sig = r_h1v && (cpu_a[12:0] == r_h1a + 13'd1);            // con r_ram: la que sigue a la última
+    wire r_dma = (cpu_rw && a16 == r_ua) || (r_rep && cpu_rw && a16[15:14] == 2'b11);   // repetida, o la del DMC
+    wire r_ope = r_go && (a16 == r_dst);
     wire k_zona = !romsel_n || (cpu_a[14:13] == 2'b11);
     wire k_seg  = c_op && mj_on && !os_mode && cpu_rw && k_zona && !(!romsel_n && vector) &&
-                  (k_op || (k_rep && a16 == k_opa) || k_vta);
+                  (k_op || (k_rep && a16 == k_opa) || k_vta || r_ope);
     wire k_ini  = k_seg && c_dec && (k_n == 3'd0);
     wire k_mis  = c_op && cpu_rw && (k_n >= 3'd1) && (k_n <= 3'd3) && (a16 == k_ult);
     wire k_sig  = c_op && cpu_rw && (k_n == 3'd1 || k_n == 3'd2) && (a16 == k_ult + 16'd1);
@@ -389,6 +411,36 @@ module n8_os_iface (
                               (k_vec && cpu_rw && !romsel_n && vector && cpu_a[0]));
         k_vta <= os_mode || (k_vta && !(cpu_rw && k_zona));
         k_rep <= k_seg;
+        // ¿el destino de un salto desde la RAM?
+        if (!c_op || os_mode) begin
+            r_st <= 2'd0; r_go <= 1'b0; r_ad <= 1'b0; r_h1v <= 1'b0; r_rep <= 1'b0;
+        end else if (!cpu_rw) begin
+            r_rep <= 1'b0; r_go <= 1'b0; r_ua <= 16'h4000;                 // (una escritura: nada que repetir)
+            r_st  <= (!r_rts && r_pil && (r_st == 2'd1 || r_st == 2'd2)) ? r_st + 2'd1 : 2'd0;
+        end else if (r_dma)
+            r_rep <= 1'b1;
+        else begin
+            r_rep <= 1'b0; r_go <= 1'b0; r_ua <= a16;
+            if (r_ram) begin
+                r_h1a <= cpu_a[12:0]; r_h1 <= cpu_d; r_h2 <= r_h1; r_ad <= r_sig; r_h1v <= 1'b1;
+            end else begin
+                r_h1v <= 1'b0; r_ad <= 1'b0;
+            end
+            r_st <= 2'd0;
+            if (r_st == 2'd3 && !r_rts && r_ram && cpu_a[12:0] == r_pa) begin
+                r_go <= 1'b1; r_dst <= {cpu_d, r_lo};                     // JSR
+            end else if (r_st == 2'd1 && r_rts && r_ram && r_sig) begin
+                r_lo <= cpu_d; r_st <= 2'd2;
+            end else if (r_st == 2'd2 && r_rts && r_ram && r_sig) begin
+                r_dst <= {cpu_d, r_lo}; r_st <= 2'd3;
+            end else if (r_st == 2'd3 && r_rts && a16 == r_dst) begin
+                r_go <= 1'b1; r_dst <= r_dst + 16'd1;                     // RTS (tras el relleno)
+            end else if (r_ram && r_sig && r_ad && r_h2 == 8'h4C) begin
+                r_go <= 1'b1; r_dst <= {cpu_d, r_h1};                     // JMP
+            end else if (r_ram && r_pil && r_ad && (r_h2 == 8'h20 || r_h2 == 8'h60)) begin
+                r_st <= 2'd1; r_rts <= r_h2[6]; r_lo <= r_h1; r_pa <= r_h1a + 13'd1;
+            end
+        end
         if (k_seg) k_opa <= a16;
         if (map_reset)
             k_n <= 3'd0;

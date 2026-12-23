@@ -186,3 +186,5 @@ Es el mismo `mapper_mmc5.v` con `CACHE = 2` (macro `N8_RBF_117`, que además def
   modelo del 116 frente al juego sin caché, 6500 cuadros con el mando del guion, y la partida guardada y recuperada.
 - `tb_onebus` (118): el vector del encendido sin nada cargado, un lanzador en la RAM con los registros de $4100 y $2010, los
   registros del MMC3, la falta de dentro de un juego, la NMI con su página fuera, bits de uso, IRQ, espejado y RESET.
+
+Desde la 1.3.0.74 cambian el hueco vacío de CHR, el tope de lo que se aprende y las paradas tras un salto desde la RAM: ver «La caché del 117» en `docs/multijuego.md`.

@@ -728,6 +728,11 @@ c5_perfil_abrir:
         cmp     c5_i
         bne     :+
         lda     #$FF
+:       cpx     #64                     ; un hueco vacío de CHR: $7F (c5_vacio, mj_ovl.s)
+        bcc     :+
+        cmp     #$FF
+        bne     :+
+        lda     #$7F
 :       sta     c5_pag,x
         dex
         bpl     @c

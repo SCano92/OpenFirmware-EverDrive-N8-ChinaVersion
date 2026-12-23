@@ -102,6 +102,39 @@ UNL-/BMC-/NES- quitados) y deja en `sector` una cabecera iNES/NES 2.0 como la de
 `.nes`: el lanzador y el multijuego leen la PRG y la CHR desde su sitio en el archivo (`mj_upd`/`mj_ups`, `u_pd`...).
 Pruebas: `tools/unif/simular_unif.py`.
 
+## La caché del 117: listas que no se quedan sin sitio y saltos desde la RAM (1.3.0.74)
+
+**Mega Man 7 se quedaba cargando sin fin** (Shade Man, el ascensor: pantalla negra y la luz de la tarjeta). Dos fallos:
+
+- Un hueco vacío de CHR era `$FF` en `c5_pag`, lo mismo que la página de CHR 127. Con ella en una lista, los huecos vacíos
+  parecían ocupados por una página protegida y no se usaban (22 de 64 en el perfil de la consola). Ahora, `$7F` (`c5_vacio`).
+- `aprender` no tenía tope: con 63 páginas de PRG en la lista quedaba un hueco libre, y dos páginas de fuera se echaban la una
+  a la otra. Ahora se aprende hasta 56 por lado (`CN_APR`); una de cada cuatro paradas el reloj no mira las listas
+  (`cn_vez`), y con 59 o más (`CN_JUSTO`) las listas solo se cargan enteras al cambiar de lista.
+- Al cambiar de lista (otro nivel, otro personaje) los bits de uso de antes no cuentan: entra entera en una parada.
+
+**Las listas llevan las páginas apuntadas, no solo las leídas.** El 117.RBF para cuando un registro de banco apunta a una
+página que no está. Las listas de Mega Man 7 salían de lo leído: faltaban 20 páginas de CHR en Cloud Man y unas 10 de PRG en
+cada nivel, y por eso paraba con cada enemigo nuevo.
+
+**Los saltos desde la RAM** (`n8_os_iface.v`, `r_*`; solo el 117). Super Mario Bros. Crossover cambia de banco en una rutina
+en la página de la pila y entra en el banco con `JSR`: ninguna lectura de la ROM seguía a una escritura, la parada llegaba
+tarde y el juego se colgaba. La FPGA sigue `JMP`, `JSR` y `RTS` por los datos de la RAM que ve en el bus, y su destino es otro
+opcode seguro. `tb_parada117`: los tres, con una NMI, el DMC y la falta de un tile en cada ciclo.
+
+**Listas, lo nuevo:** variables en la WRAM (`$6000-$7FFF`); `exclusiva` (la primera clave que da una lista es la única) y
+`fija` (la caché del principio no se guarda). `perfiles/smb-crossover.json`: `$771` = 0 (título y elección) y `$6002` (héroe).
+
+| EmuDrive, OS de verdad, microSD «real» | 1.3.0.73 | 1.3.0.74 |
+| --- | --- | --- |
+| Mega Man 7, entrar en Shade Man, con el perfil lleno de la consola | 177 paradas | 5 (2 con el perfil nuevo) |
+| Crossover, título y los 32 héroes de la elección | se cuelga | 1 |
+| Crossover, al elegir héroe | | una de 1,2 a 1,6 s |
+| Mortal Kombat 4, 10 combates, en mitad | 13 | 1 |
+| Super Street Fighter 3, 6 combates, en mitad | | 2 |
+
+- La ranura `$82` lleva además `u_copiar` (las UNIF pequeñas) y `m45_ayuda` (114), que solo corren al lanzar.
+
 ## 122.RBF: Jim Power - The Lost Dimension (268, 1.3.0.73)
 
 No es un multijuego: un MINDKIDS de 2 MiB que en el 111.RBF se quedaba en negro. Copia sus gráficos (0x1C0000-0x1FFFFF) a la

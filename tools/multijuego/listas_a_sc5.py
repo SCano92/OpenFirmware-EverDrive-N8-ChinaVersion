@@ -10,6 +10,8 @@ no las saca mientras toquen. Una página puede estar en varias listas.
 DATOS.json (páginas de 8 KiB; "prg" 0-127, "chr" 0-127):
   {"cuando": {"dir": "0x46", "valores": [32, 11]},          solo con esa variable en uno de esos valores (opcional)
    "aprender": false,                                       lo que falte se apunta en la lista de la última clave
+   "fija": false,                                           la caché del principio es siempre "inicial" (no se guarda)
+   "exclusiva": false,                                      la primera clave que da una lista es la única que cuenta
    "comun": {"prg": [...], "chr": [...]},
    "claves": [{"dir": "0x59", "mascara": "0x1F", "listas": {"0": {"prg": [...], "chr": [...]}, ...}},
               {"dir": "0x5A", "mascara": "0x1F", "como": 0}, ...],     las mismas listas que otra clave
@@ -18,6 +20,11 @@ DATOS.json (páginas de 8 KiB; "prg" 0-127, "chr" 0-127):
 Archivo: el sector 0 como siempre (N8C5, +16 la página de cada hueco) con +8 = 'T' y, en +400, la descripción; las
 listas (32 bytes cada una, un bit por página; PRG y luego CHR) desde el sector 1, 16 por sector. Tiene que caber en el
 primer clúster (hasta 7 sectores: 112 listas).
+
+Las variables son de la RAM de la consola ($0001-$07FF) o, desde la 1.3.0.74, de los primeros 8 KiB de la WRAM ($6000-$7FFF).
+El 117.RBF para cuando un registro de banco apunta a una página que no está, aunque no se lea: las listas tienen que llevar
+las páginas apuntadas, no solo las leídas. Con 59 páginas o más por lado (común + claves), las listas solo se cargan al
+cambiar de lista; se aprende hasta 56.
 """
 import json
 import pathlib
@@ -47,7 +54,8 @@ def hacer(datos, rom):
     claves = datos['claves']
     if not 1 <= len(claves) <= 4:
         sys.exit('de 1 a 4 claves')
-    pl[0], pl[1], pl[2] = len(claves), 0, 0x80 if datos.get('aprender') else 0
+    pl[0], pl[1], pl[2] = len(claves), 0, (0x80 if datos.get('aprender') else 0) | (0x40 if datos.get('fija') else 0)
+    pl[7] = 0x80 if datos.get('exclusiva') else 0
     if 'cuando' in datos:
         d = ent(datos['cuando']['dir'])
         v = [ent(x) for x in datos['cuando']['valores']]
@@ -62,8 +70,8 @@ def hacer(datos, rom):
             listas += [lista(c['listas'].get(str(k), {})) for k in range(n)]
         primeras.append((primera, n))
         d = ent(c['dir'])
-        if not 0 < d < 0x800:
-            sys.exit('las claves están en la RAM de la consola ($0001-$07FF)')
+        if not (0 < d < 0x800 or 0x6000 <= d < 0x8000):
+            sys.exit('las claves están en la RAM de la consola ($0001-$07FF) o en la WRAM ($6000-$7FFF)')
         pl[8 + 5 * i:13 + 5 * i] = bytes((d & 255, d >> 8, ent(c.get('mascara', 255)), primera, n))
     sect = (len(listas) + 15) // 16
     if sect > 7:

@@ -18,6 +18,8 @@ module tb_parada117;
     reg [7:0] ram [0:2047];
     reg [7:0] wram [0:8191];
     reg [7:0] rom [0:32767];            // $8000-$FFFF, lo que ve la CPU con la página de $A000 = 1
+    reg [7:0] tr [0:20];
+    reg [7:0] tr2 [0:31];
     reg [7:0] rom2 [0:8191];            // $A000 con la página 2
     reg [7:0] banco;                    // $5115
     integer i;
@@ -168,11 +170,16 @@ module tb_parada117;
 
     integer k;
     reg [15:0] previo;
+    reg [15:0] inicio;                  // $C000, o $C300: el programa que salta desde la RAM
     task programa;
         begin
             for (k = 0; k < 2048; k = k + 1) ram[k] = 8'h00;
             for (k = 0; k < 6; k = k + 1) ram[16'h200 + k] = 8'h11 * k;
-            pc = 16'hC000; A = 0; X = 0; S = 8'hF0; Z = 0; N = 0; C = 0; fin = 0; banco = 8'h81;
+            // $015A (en la página de la pila): LDA #$82, STA $5115, PLA, JSR $A000, PHA, LDA #$81, STA $5115, LDA #$4C, PLA, RTS
+            for (k = 0; k < 21; k = k + 1) ram[16'h15A + k] = tr[k];
+            // $0300: LDA #$82, STA $5115, LDA #$20, JMP $A010;  $0310: LDA #$82, STA $5115, LDA #$A0, PHA, LDA #$1F, PHA, RTS
+            for (k = 0; k < 32; k = k + 1) ram[16'h300 + k] = tr2[k];
+            pc = inicio; A = 0; X = 0; S = 8'hF0; Z = 0; N = 0; C = 0; fin = 0; banco = 8'h81;
             nc = 0; nmi_p = 0; dmc_p = 0; perdida = 0; paradas = 0; instr = 0;
             dut.m005.cache.e_falta = 1'b0;
             os_reg(8'd145, 8'd2);   os_reg(8'd146, 8'h00);              // la página 2 (código en $A000): no está
@@ -258,6 +265,25 @@ module tb_parada117;
         // $A000 de la página 2: LDA #$77, STA $16, RTS
         rom2[0] = 8'hA9; rom2[1] = 8'h77; rom2[2] = 8'h85; rom2[3] = 8'h16; rom2[4] = 8'h60;
 
+        // tres programas que saltan desde la RAM a la página que falta, con JSR, JMP y RTS
+        for (i = 0; i < 21; i = i + 1) tr[i] = 8'h02;
+        for (i = 0; i < 32; i = i + 1) tr2[i] = 8'h02;
+        {tr[0], tr[1], tr[2], tr[3], tr[4], tr[5], tr[6]} = {8'h48, 8'hA9, 8'h82, 8'h8D, 8'h15, 8'h51, 8'h68};
+        {tr[7], tr[8], tr[9], tr[10]}                     = {8'h20, 8'h00, 8'hA0, 8'h48};
+        {tr[11], tr[12], tr[13], tr[14], tr[15]}          = {8'hA9, 8'h81, 8'h8D, 8'h15, 8'h51};
+        {tr[16], tr[17]}                                  = {8'h68, 8'h60};
+        {tr2[0], tr2[1], tr2[2], tr2[3], tr2[4]}          = {8'hA9, 8'h82, 8'h8D, 8'h15, 8'h51};
+        {tr2[5], tr2[6], tr2[7], tr2[8], tr2[9]}          = {8'hA9, 8'h20, 8'h4C, 8'h10, 8'hA0};
+        {tr2[16], tr2[17], tr2[18], tr2[19], tr2[20]}     = {8'hA9, 8'h82, 8'h8D, 8'h15, 8'h51};
+        {tr2[21], tr2[22], tr2[23], tr2[24], tr2[25], tr2[26], tr2[27]} = {8'hA9, 8'hA0, 8'h48, 8'hA9, 8'h1F, 8'h48, 8'h60};
+        q = 16'h4300; b(8'hA9); b(8'h33); b(8'h20); b(8'h5A); b(8'h01); b(8'h85); b(8'h13); b(8'h02);
+        q = 16'h4320; b(8'h20); b(8'h00); b(8'h03); b(8'h85); b(8'h13); b(8'h02);
+        q = 16'h4340; b(8'h20); b(8'h10); b(8'h03); b(8'h85); b(8'h13); b(8'h02);
+        // $A010 de la página 2: LDA #$44, STA $16, RTS;  $A020: LDA #$55, STA $16, RTS
+        rom2[16] = 8'hA9; rom2[17] = 8'h44; rom2[18] = 8'h85; rom2[19] = 8'h16; rom2[20] = 8'h60;
+        rom2[32] = 8'hA9; rom2[33] = 8'h55; rom2[34] = 8'h85; rom2[35] = 8'h16; rom2[36] = 8'h60;
+        inicio = 16'hC000;
+
         repeat (4) cpu_read(16'h0000);
         for (i = 0; i < 128; i = i + 1) begin os_reg(8'd145, i); os_reg(8'd146, 8'h80 | (i & 63)); end
         for (i = 128; i < 256; i = i + 1) begin os_reg(8'd145, i); os_reg(8'd146, 8'h80 | (i & 63)); end
@@ -300,6 +326,26 @@ module tb_parada117;
         for (n_en = 1; n_en < total - 8; n_en = n_en + 1) begin programa; resultado(casos, 1, "PRG + NMI"); casos = casos + 1; end
         n_en = -1;
         for (d_en = 1; d_en < total - 8; d_en = d_en + 1) begin programa; resultado(casos, 1, "PRG + DMC"); casos = casos + 1; end
+
+        d_en = -1;
+
+        // los que saltan desde la RAM: la parada, en el destino del salto
+        for (i = 0; i < 3; i = i + 1) begin
+            inicio = 16'hC300 + 32 * i;
+            f_en = -1; f_fase = 0; n_en = -1; d_en = -1;
+            programa;
+            total = nc;
+            r0 = ram[16]; r1 = ram[17]; r2 = ram[18]; r3 = ram[19]; r4 = ram[20]; r5 = ram[21]; r6 = S; r7 = ram[22];
+            check(!perdida && paradas == 1 && r7 == ((i == 0) ? 8'h77 : (i == 1) ? 8'h44 : 8'h55) && r3 == r7 && r6 == 8'hF0,
+                  (i == 0) ? "JSR desde la RAM: para en el destino" : (i == 1) ? "JMP desde la RAM: para en el destino" : "RTS desde la RAM: para en el destino");
+            for (n_en = 1; n_en < total - 4; n_en = n_en + 1) begin programa; resultado(casos, 1, "RAM + NMI"); casos = casos + 1; end
+            n_en = -1;
+            for (d_en = 1; d_en < total - 4; d_en = d_en + 1) begin programa; resultado(casos, 1, "RAM + DMC"); casos = casos + 1; end
+            d_en = -1;
+            for (f_en = 1; f_en < total - 12; f_en = f_en + 1)
+                for (f_fase = 0; f_fase < 4; f_fase = f_fase + 1) begin programa; resultado(casos, 2, "RAM + falta"); casos = casos + 1; end
+            f_en = -1;
+        end
 
         $display("tb_parada117: %0d casos, programa de %0d ciclos", casos, total);
         if (errors == 0) $display("tb_parada117: TODO BIEN");
