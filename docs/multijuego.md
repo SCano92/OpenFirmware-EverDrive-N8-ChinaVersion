@@ -102,6 +102,14 @@ UNL-/BMC-/NES- quitados) y deja en `sector` una cabecera iNES/NES 2.0 como la de
 `.nes`: el lanzador y el multijuego leen la PRG y la CHR desde su sitio en el archivo (`mj_upd`/`mj_ups`, `u_pd`...).
 Pruebas: `tools/unif/simular_unif.py`.
 
+## Volcados sin cabecera y cabeceras malas sueltas (1.3.0.72)
+
+- **Sin cabecera** (`crudos`, `unif.s`): un .nes que es solo la ROM se reconoce por el tamaño justo y ocho bytes de su primer
+  sector, y se carga por el camino del UNIF (PRG en el byte 0): *AV Super Real Pachinko* (79: 64 + 64 KiB) y *Wild Ball* (NROM-128
+  con CHR-RAM; los 8 KiB finales del archivo son $55, relleno). Otro volcado: una línea más en la tabla.
+- **Mapper 255 con 128 KiB de PRG:** es el 156 (*Buzz & Waldog*, Daou); el 255 de verdad es un multijuego de 1 MiB
+  (`leer_cabecera`, `lanzar.s`).
+
 ## 114.RBF: mapper 45 (GA23C, multijuegos MMC3 como el Mario Party de 2 MiB)
 
 - `mapper_45mj` (núcleo MMC3 del COOLBOY y los registros R0-R3 del 45 de `mapper_mmc3.v`): página de PRG de 8 bits
@@ -376,3 +384,4 @@ número 256 y dice la placa en el submapper (reg 141, bits 7-4):
 - **Sin save states**, como los demás multijuegos con caché.
 - **Pruebas.** `tb_varios`; en EmuDrive con el OS de verdad y la microSD «real»: arrancan las diez, los 54 juegos del Yarou y
   una muestra de las otras; 0,4 a 4,6 s al lanzar y sin paradas jugando.
+- **En la consola** (dic. 2026): funcionan.

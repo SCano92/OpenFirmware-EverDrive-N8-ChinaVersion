@@ -13,6 +13,8 @@
 ; y byte dentro de él) y u_cs/u_cd (CHR). La copia la hace mj_ovl.s (mj_inicial, con un trozo de bloque de lanzar.s que
 ; empieza donde toque: tz).
 ;
+; También los volcados sin cabecera conocidos (1.3.0.72): `crudo`.
+;
 ; No se pueden lanzar (acarreo = 1):
 ;   - sin MAPR o sin PRG0, con PRG1-PRGF o CHR1-CHRF (la ROM partida en varios bloques), o una placa que no está en la
 ;     tabla: A = L_NOINES («No es una ROM válida»), con el sector 0 otra vez en `sector`;
@@ -58,7 +60,7 @@ unif_ovl:
 @f:     lda     sector,x
         cmp     firma,x
         beq     :+
-        jmp     no_ines
+        jmp     crudo                   ; no es UNIF: ¿un volcado sin cabecera?
 :
         dex
         bpl     @f
@@ -567,7 +569,75 @@ u_byte:
         sec
         rts
 
+; ---------------------------------------------------------------------------------------------------- volcados sin cabecera
+; Un .nes que es solo la ROM (sin los 16 bytes de iNES). Solo se admiten los de la tabla: por el tamaño justo del archivo
+; y ocho bytes de su primer sector. Deja en `sector` la cabecera que le falta y, como con un UNIF (u_es = 1), dónde
+; empiezan la PRG (el byte 0) y la CHR. A = L_NOINES si no es ninguno.
+CR_N = 16                               ; bytes por entrada
+crudo:  lda     arch_tam
+        ora     arch_tam+3
+        bne     @no
+        tax
+@e:     lda     arch_tam+1
+        cmp     crudos,x
+        bne     @otro
+        lda     arch_tam+2
+        cmp     crudos+1,x
+        bne     @otro
+        stx     u_i
+        ldy     crudos+2,x
+        lda     #8
+        sta     u_t
+@b:     lda     sector,y
+        cmp     crudos+3,x
+        bne     @otro_i
+        iny
+        inx
+        dec     u_t
+        bne     @b
+        ldy     #0                      ; es este: la cabecera
+        ldx     u_i
+@c:     lda     firma_cr,y
+        sta     sector,y
+        lda     crudos+11,x
+        sta     sector+4,y
+        lda     #0
+        sta     sector+8,y
+        sta     sector+12,y
+        inx
+        iny
+        cpy     #4
+        bne     @c
+        sta     u_ps
+        sta     u_ps+1
+        sta     u_pd
+        sta     u_pd+1
+        sta     u_cs+1
+        sta     u_cd
+        sta     u_cd+1
+        lda     crudos+11,x             ; (X = la entrada + 4)
+        sta     u_cs
+        lda     #1
+        sta     u_es
+        clc
+        rts
+@otro_i:
+        ldx     u_i
+@otro:  txa
+        clc
+        adc     #CR_N
+        tax
+        cpx     #crudos_fin - crudos
+        bne     @e
+@no:    jmp     no_ines
+
+; tamaño / 256 (2), dónde se mira (1), los ocho bytes, bytes 4-7 de la cabecera, sector de la CHR
+crudos: .byte   $00,$02, $26, $4C,$5C,$80,$85,$38,$A5,$35,$09, 4, 8, $F0,$40, 128      ; AV Super Real Pachinko: 79
+        .byte   $60,$00, $00, $07,$03,$0F,$04,$FF,$08,$60,$A2, 1, 0, $00,$00, 32       ; Wild Ball: NROM-128, CHR-RAM
+crudos_fin:
+
 firma:      .byte "UNIF"
+firma_cr:
 firma_nes:  .byte "NES", $1A
 prefijos:   .byte "NESUNLHVCBTLBMC"
 nombres:

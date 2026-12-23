@@ -589,18 +589,8 @@ con_pila:
         ora     pt_eep_tam+1
         rts
 
-lc_unif:lda     sector                  ; «UN»: ¿UNIF? (unif.s mira el resto y deja en `sector` la cabecera iNES)
-        cmp     #'U'
-        bne     @noines
-        lda     sector+1
-        cmp     #'N'
-        bne     @noines
-        jsr     unif_leer
-        bcc     lc_cab0
-        rts
-@noines:
-        lda     #L_NOINES
-        sec
+lc_unif:jsr     unif_leer               ; sin «NES»: ¿UNIF o un volcado sin cabecera? (unif.s mira el archivo y deja en `sector`
+        bcc     lc_cab0                 ; la cabecera iNES; si no, A = L_NOINES y `sector` como estaba)
         rts
 leer_cabecera:
         lda     #0
@@ -677,6 +667,13 @@ lc_cab0:
 @alto:  lda     sector+7
         and     #$F0
         ora     l_mapper
+        sta     l_mapper
+        cmp     #255                    ; el 255 es un multijuego de 1 MiB: con 128 KiB de PRG es el 156 con la cabecera mal
+        bne     @ya                     ; («Buzz & Waldog»)
+        ldx     l_prg16
+        cpx     #8
+        bne     @ya
+        lda     #156
         sta     l_mapper
 @ya:    lda     l_prg16
         ora     l_prg_hi
