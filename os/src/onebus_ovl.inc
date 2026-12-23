@@ -14,7 +14,12 @@ OB_PAG  = $5FE9
 OB_INF  = $5FEA
 OB_OCU  = c5_pag + 64
 ob_inicial:
-        ldx     #0
+        lda     l_grande                ; 122 (Jim Power): su carga, en la ranura $82 (jp_ovl.s)
+        cmp     #122
+        bne     :+
+        lda     #OVL_JP
+        jmp     ovl_entrada0
+:       ldx     #0
         txa
 @o:     sta     c5_pag,x
         inx

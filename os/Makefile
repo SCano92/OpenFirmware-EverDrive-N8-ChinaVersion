@@ -1,7 +1,7 @@
-# Makefile del OS propio (etapa 1). Salida: build/OS.BIN (56 KiB: 24 de overlays y 32 de imagen), build/OSX.BIN (8 KiB: las ranuras 6 y 7) y build/LANG.BIN (español y portugués, para EDFC/).
+# Makefile del OS propio (etapa 1). Salida: build/OS.BIN (56 KiB: 24 de overlays y 32 de imagen), build/OSX.BIN (12 KiB: las ranuras 6, 7 y 8) y build/LANG.BIN (español y portugués, para EDFC/).
 # Necesita cc65 (ca65, ld65) y Python 3.
 B := build
-OBJS := $(B)/arranque.o $(B)/principal.o $(B)/sd.o $(B)/fat.o $(B)/lanzar.o $(B)/partida.o $(B)/orden.o $(B)/nsf.o $(B)/nsf_ovl.o $(B)/banco.o $(B)/fds.o $(B)/fds_ovl.o $(B)/opciones.o $(B)/cb_ovl.o $(B)/eeprom.o $(B)/idioma.o $(B)/overlay.o $(B)/gg.o $(B)/ss.o $(B)/mj_ovl.o $(B)/unif.o $(B)/ss_res.o
+OBJS := $(B)/arranque.o $(B)/principal.o $(B)/sd.o $(B)/fat.o $(B)/lanzar.o $(B)/partida.o $(B)/orden.o $(B)/nsf.o $(B)/nsf_ovl.o $(B)/banco.o $(B)/fds.o $(B)/fds_ovl.o $(B)/opciones.o $(B)/cb_ovl.o $(B)/eeprom.o $(B)/idioma.o $(B)/overlay.o $(B)/gg.o $(B)/ss.o $(B)/mj_ovl.o $(B)/unif.o $(B)/ss_res.o $(B)/jp_ovl.o
 
 all: $(B)/OS.BIN $(B)/fds_parche.bin $(B)/LANG.BIN $(B)/NSFPLAY.BIN
 
@@ -44,7 +44,7 @@ $(B)/ss.o $(B)/ss_res.o: src/ss.inc
 $(B)/ss_tablas.inc: herramientas/ss_tablas.py ../tools/bios/ss_mapas.py | $(B)
 	python3 -I herramientas/ss_tablas.py $@
 $(B)/cb_ovl.o: src/onebus_ovl.inc src/mj_copia.inc
-$(B)/mj_ovl.o: src/mj_copia.inc
+$(B)/mj_ovl.o $(B)/jp_ovl.o: src/mj_copia.inc
 $(B)/ss.o: $(B)/ss_tablas.inc
 $(B)/ss_res.o: $(B)/ss_textos.inc
 

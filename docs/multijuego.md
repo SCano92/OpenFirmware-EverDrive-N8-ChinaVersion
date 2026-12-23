@@ -102,6 +102,19 @@ UNL-/BMC-/NES- quitados) y deja en `sector` una cabecera iNES/NES 2.0 como la de
 `.nes`: el lanzador y el multijuego leen la PRG y la CHR desde su sitio en el archivo (`mj_upd`/`mj_ups`, `u_pd`...).
 Pruebas: `tools/unif/simular_unif.py`.
 
+## 122.RBF: Jim Power - The Lost Dimension (268, 1.3.0.73)
+
+No es un multijuego: un MINDKIDS de 2 MiB que en el 111.RBF se quedaba en negro. Copia sus gráficos (0x1C0000-0x1FFFFF) a la
+CHR-RAM con una rutina en la RAM de la CPU, y en esas lecturas de datos la FPGA no puede parar para cargar otro trozo.
+
+- **La ROM está casi vacía:** solo usa las páginas de 8 KiB `$00-$1F`, `$3C-$3F` y `$E0-$FF` (lo demás, ceros). `$00-$1F` y
+  `$E0-$FF` van a la SRAM PRG (hueco = 6 bits bajos) y `$3C-$3F`, a los bancos 4-7 de la PRG-RAM (solo lectura). El resto lee el
+  banco 5 (la `$3D`, ceros). `mapper_coolboy.v` con `MJ = 2`. Sin trozos, paradas ni save states.
+- **El OS:** `mjo_validar` lo reconoce por el 268 y los ocho primeros bytes de la ROM; carga `jp_ovl.s`, la ranura `$82` de
+  `EDFC/OSX.BIN` (que pasa a 12 KiB). El submapper 9 (reg 141 = `$91`) dice a EmuDrive que es el 122.
+- **Pruebas:** `tb_jimpower` (las 256 páginas, solo lectura, RESET); en EmuDrive con el OS de verdad, título, nivel 1, pausa,
+  continuar y vuelta al menú.
+
 ## Volcados sin cabecera y cabeceras malas sueltas (1.3.0.72)
 
 - **Sin cabecera** (`crudos`, `unif.s`): un .nes que es solo la ROM se reconoce por el tamaño justo y ocho bytes de su primer

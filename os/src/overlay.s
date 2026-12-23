@@ -16,7 +16,7 @@
 ;
 ; ovl_localizar (una vez por arranque, tras fat_montar) busca EDFC/OS.BIN, exige 57344 bytes y contiguo y guarda su
 ; primer sector. No es fatal si falla: solo se marca no válido y ovl_cargar da error. Desde la 1.3.0.59 busca también
-; EDFC/OSX.BIN (8 KiB, contiguo): las ranuras $80 (multijuego) y $81 (COOLBOY y registro), que no caben en OS.BIN (crecer a
+; EDFC/OSX.BIN (12 KiB desde la 1.3.0.73, contiguo): las ranuras $80 (multijuego), $81 (COOLBOY y registro) y $82 (Jim Power), que no caben en OS.BIN (crecer a
 ; 64 KiB pisaría el banco 8 al encender: las opciones). Si falta, esas ranuras fallan con $F2 al cargarlas (su sector
 ; queda a 0 y no tiene la cabecera); con un OSX.BIN de otra compilación, igual (el id de la cabecera no cuadra).
 ; ovl_cargar (A = id) pone el banco 8 y lee la ranura. Acarreo = 0 si queda cargada. Si no, acarreo = 1, A = L_SD y en
@@ -58,8 +58,8 @@ ovl_n:      .res 1              ; sectores que faltan
 ovl_localizar:
         lda     #0
         sta     ovl_ok
-        ldx     #<n_osxbin              ; EDFC/OSX.BIN (ranuras $80 y $81): si falta, esas ranuras dan $F2 (cabecera)
-        ldy     #$20                    ; 8 KiB
+        ldx     #<n_osxbin              ; EDFC/OSX.BIN (ranuras $80-$82): si falta, esas ranuras dan $F2 (cabecera)
+        ldy     #$30                    ; 12 KiB
         jsr     ovl_busca
         bcs     :+
         ldx     #4
@@ -128,7 +128,7 @@ ovl_cargar:
         ldx     #0
         lda     ovl_id
         bpl     :+
-        ldx     #4                      ; las ranuras $80 y $81: de EDFC/OSX.BIN (el bit 7 se pierde al multiplicar)
+        ldx     #4                      ; las ranuras $80-$82: de EDFC/OSX.BIN (el bit 7 se pierde al multiplicar)
 :       asl
         asl
         asl                             ; 8 sectores por ranura

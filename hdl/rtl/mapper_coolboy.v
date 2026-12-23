@@ -28,6 +28,10 @@
 // prg_hi8000, el de $8000 con los registros del momento (la petición desde la RAM del lanzador). Los registros solo
 // vuelven a cero con rst (en el 111, el RESET de vuelta al menú, no el modo OS) y mientras `congelar` (modo OS) no se
 // escriben ni cuenta la IRQ: el OS carga un trozo y el juego sigue con los bancos que tenía. Con MJ = 0 todo es como antes.
+//
+// 122.RBF (MJ = 2): un MINDKIDS de 2 MiB casi vacío (Jim Power: usa las páginas de 8 KiB $00-$1F, $3C-$3F y $E0-$FF), entero en
+// las memorias del cartucho, sin trozos ni paradas: $00-$1F y $E0-$FF en la SRAM PRG (sus 6 bits bajos) y $3C-$3F en los
+// bancos 4-7 de la PRG-RAM, solo lectura; las demás páginas, que en la ROM son ceros, leen el banco 5 (la $3D, ceros).
 module mapper_coolboy #(parameter MJ = 0) (
     input  wire [14:0] cpu_a,
     input  wire [7:0]  cpu_d,
@@ -74,7 +78,7 @@ module mapper_coolboy #(parameter MJ = 0) (
     end
 
     wire rom_wr = !romsel_n && !cpu_rw;
-    wire sub1   = (submapper == 4'd1);                                  // MINDKIDS: registros en $5000-$5FFF
+    wire sub1   = (submapper == 4'd1) || (MJ == 2);                                  // MINDKIDS: registros en $5000-$5FFF
     wire w6000  = romsel_n && !cpu_rw && (sub1 ? (cpu_a[14:12] == 3'b101 && !(MJ != 0 && cpu_a[11:4] == 8'hFF))
                                                : (cpu_a[14:13] == 2'b11));   // los registros exteriores
     wire [2:0] rs = {cpu_a[14:13], cpu_a[0]};
@@ -166,9 +170,12 @@ module mapper_coolboy #(parameter MJ = 0) (
     wire has_ram  = (submapper == 4'd0) || cfg[1];             // cfg[1] = batería de la cabecera
     wire ram_rd   = has_ram && (a001[1] || submapper != 4'd0);
     wire ram_wr   = has_ram && a001[1] && ((submapper != 4'd0) || !a001[0]);
-    assign prg_a      = romsel_n ? {6'd0, cpu_a[12:10]} : {bank8, cpu_a[12:10]};
-    assign prg_rom_en = !romsel_n;
-    assign prg_ram_en = win_6000 && m2 && (cpu_rw ? ram_rd : ram_wr);
+    // 122.RBF: la página que está en la PRG-RAM
+    wire       jp_ram = (MJ == 2) && !romsel_n && (pag[7:5] != 3'b000) && (pag[7:5] != 3'b111);
+    wire [1:0] jp_b   = (pag[7:2] == 6'h0F) ? pag[1:0] : 2'd1;
+    assign prg_a      = romsel_n ? {6'd0, cpu_a[12:10]} : jp_ram ? {4'b0001, jp_b, cpu_a[12:10]} : {bank8, cpu_a[12:10]};
+    assign prg_rom_en = !romsel_n && !jp_ram;
+    assign prg_ram_en = m2 && ((win_6000 && (cpu_rw ? ram_rd : ram_wr)) || (jp_ram && cpu_rw));
     assign prg_wr     = !cpu_rw && prg_ram_en;
 
     // ---------------------------------------------------------------- CHR

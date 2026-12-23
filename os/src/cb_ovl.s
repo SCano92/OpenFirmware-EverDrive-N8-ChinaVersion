@@ -34,7 +34,7 @@
         .import tramo_ini, tramo_sig, tr_lba, tr_n, tr_fin, fat_desp, arch_ini, sd_multi_ini, sd_parar, sd_base
         .importzp lz_dst, lz_bloques
         .import u_es, u_cd, u_cs
-        .import fat_spc, l_trainer, l_prg_hi, l_chr8, l_prg16, l_grande
+        .import ovl_entrada0, fat_spc, l_trainer, l_prg_hi, l_chr8, l_prg16, l_grande
 
 REG_PRG = 128
 REG_C_IDX = 145                 ; FPGA: la tabla de la caché (mj_ovl.s)
@@ -1259,7 +1259,14 @@ mjo_validar:
         and     #$0F
         cmp     #1                      ; 268 = $10C
         bne     @tam
-        beq     @g
+        ldy     #7              ; ¿el Jim Power? (los primeros bytes de su ROM): 122.RBF
+:       lda     sector+16,y
+        cmp     jp_firma,y
+        bne     @g
+        dey
+        bpl     :-
+        ldx     #122
+        bne     @g
 @g8:    lda     l_n20
         and     #$0F
         bne     @tam
@@ -1269,4 +1276,5 @@ mjo_validar:
 @tam:   lda     #L_TAM
         sec
         rts
+jp_firma: .byte $04, $80, $C6, $80, $88, $81, $02, $83
 

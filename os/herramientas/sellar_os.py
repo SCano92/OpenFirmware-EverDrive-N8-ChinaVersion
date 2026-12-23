@@ -6,7 +6,7 @@ constante `id_compilacion` de la imagen de 32 KiB (overlay.s; su dirección sale
 en la cabecera "N8OV" de cada ranura de overlay de la cola (offset de archivo id x 4096 + 5). ovl_cargar compara los dos:
 un OS.BIN en la tarjeta de otra compilación no se ejecuta. Reproducible: la misma compilación da el mismo id.
 
-Con un tercer argumento, EDFC/OSX.BIN (1.3.0.59: las ranuras 6 y 7, 8 KiB): el CRC32 es el de los dos archivos seguidos
+Con un tercer argumento, EDFC/OSX.BIN (1.3.0.59: las ranuras 6, 7 y, desde la 1.3.0.73, 8: 12 KiB): el CRC32 es el de los dos archivos seguidos
 (con los campos a cero) y se escribe también en la cabecera de sus ranuras."""
 import re
 import sys
@@ -15,7 +15,7 @@ import zlib
 TAM = 0xE000                    # 56 KiB: [24 KiB de overlays][32 KiB de imagen]
 RANURAS = 6
 RANURA = 0x1000
-TAM_X = 0x2000                  # OSX.BIN: dos ranuras
+TAM_X = 0x3000                  # OSX.BIN: tres ranuras
 
 
 def campos(d, lbl):

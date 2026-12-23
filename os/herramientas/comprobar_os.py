@@ -79,6 +79,7 @@ if mapa:
         ('overlay 5 save states, residente', tam('SSOVL2', 'SSRES'), RANURA),
         ('overlay 6 multijuego (OSX.BIN)', tam('MJOVL'), RANURA),
         ('overlay 7 COOLBOY y registro (OSX.BIN)', tam('CBOVL'), RANURA),
+        ('overlay 8 Jim Power (OSX.BIN)', tam('JPOVL'), RANURA),
         ('save states residente (en TRABAJO)', tam('SSRES', 'SSBSS'), 0x0F00),
         ('GRANDE $E500-$FB3F', tam('GRANDE'), 0x1640),
         ('TRABAJO $D600-$E4FF', tam('TRABAJO'), 0x0F00),

@@ -40,6 +40,7 @@
 `ifndef N8_RBF_118
 `ifndef N8_RBF_119
 `ifndef N8_RBF_121
+`ifndef N8_RBF_122
 `ifndef N8_RBF_120
 `define N8_RBF_100
 `define N8_RBF_101
@@ -49,6 +50,7 @@
 `define N8_RBF_105
 `define N8_RBF_106
 `define N8_RBF_254
+`endif
 `endif
 `endif
 `endif
@@ -866,6 +868,19 @@ module n8_top (
         .congelar(os_mode), .c_lado(c_lado), .c_wa(c_wa), .c_wd(c_wd), .c_wtog(c_wtog),
         .c_miss(c_miss), .c_miss_a(c_miss_a), .c_req(c_req), .c_info(c_info), .c_ref(c_ref) );
 `endif
+`ifdef N8_RBF_122
+    // 122.RBF: un MINDKIDS (268, submapper 1) de 2 MiB que cabe entero entre la SRAM PRG y la PRG-RAM (Jim Power). No es
+    // un multijuego: nada de trozos ni paradas; los registros vuelven a cero en el modo OS y con cualquier RESET.
+    wire [26:0] bus_122;
+    assign bus_122[26] = 1'b0;
+    mapper_coolboy #(.MJ(2)) m122 (
+        .cpu_a(cpu_a), .cpu_d(cpu_d), .romsel_n(cpu_romsel_n), .cpu_rw(cpu_rw), .m2(m2),
+        .ppu_a(ppu_a), .ppu_rd_n(ppu_rd_n), .ppu_wr_n(ppu_wr_n), .cfg(cfg), .rst(os_mode || map_reset), .clk(clk),
+        .map_id(mapper_id[7:0]), .submapper(submapper),
+        .prg_a(bus_122[25:17]), .chr_a(bus_122[16:8]), .prg_rom_en(bus_122[7]), .prg_ram_en(bus_122[6]),
+        .prg_wr(bus_122[5]), .chr_en(bus_122[4]), .chr_wr(bus_122[3]), .ciram_en(bus_122[2]), .ciram_a10(bus_122[1]), .irq(bus_122[0]),
+        .congelar(1'b0), .prg_hi(), .prg_hi8000() );
+`endif
 `ifdef N8_RBF_121
     // 121.RBF: los registros solo vuelven al encendido con RESET (map_reset) y se congelan en el modo OS.
     wire [26:0] bus_121;
@@ -1031,6 +1046,9 @@ module n8_top (
 `endif
 `ifdef N8_RBF_121
             12'd256:                           g = bus_121;
+`endif
+`ifdef N8_RBF_122
+            12'd268:                           g = bus_122;
 `endif
 `ifdef N8_RBF_254
             8'd254:                            g = bus_254;
