@@ -138,6 +138,9 @@ su perfil, `perfiles/mm7-dic2026-es.json` y `-en.json`). La clave es `$6429`, el
 castillo de Wily (`$CC` es solo el cursor de la elección, y en el castillo vale siempre 4). En los cuatro niveles del
 castillo, durante el recorrido, de 0-4 paradas a 0-1.
 
+**`NSFPLAY.BIN` va siempre con su `OS.BIN`:** su primer KiB (`nsf_ovl.s`) se enlaza con las direcciones del OS. Los zips de
+actualización de la 1.3.0.66 a la 1.3.0.74 (beta) no lo llevaban y los `.nsf` daban «SD read error: 00».
+
 Confirmado en la consola (24-12-2026): Mega Man 7, Crossover y Mortal Kombat 4 con la 1.3.0.74.
 
 - La ranura `$82` lleva además `u_copiar` (las UNIF pequeñas) y `m45_ayuda` (114), que solo corren al lanzar.
