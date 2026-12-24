@@ -125,13 +125,20 @@ opcode seguro. `tb_parada117`: los tres, con una NMI, el DMC y la falta de un ti
 **Listas, lo nuevo:** variables en la WRAM (`$6000-$7FFF`); `exclusiva` (la primera clave que da una lista es la única) y
 `fija` (la caché del principio no se guarda). `perfiles/smb-crossover.json`: `$771` = 0 (título y elección) y `$6002` (héroe).
 
-| EmuDrive, OS de verdad, microSD «real» | 1.3.0.73 | 1.3.0.74 |
+| EmuDrive, OS de verdad, microSD «real» | antes | 1.3.0.74 |
 | --- | --- | --- |
 | Mega Man 7, entrar en Shade Man, con el perfil lleno de la consola | 177 paradas | 5 (2 con el perfil nuevo) |
 | Crossover, título y los 32 héroes de la elección | se cuelga | 1 |
 | Crossover, al elegir héroe | | una de 1,2 a 1,6 s |
 | Mortal Kombat 4, 10 combates, en mitad | 13 | 1 |
 | Super Street Fighter 3, 6 combates, en mitad | | 2 |
+
+**Mega Man 7, las compilaciones de diciembre de 2026** (español e inglés; las páginas están en otro sitio y cada una lleva
+su perfil, `perfiles/mm7-dic2026-es.json` y `-en.json`). La clave es `$6429`, el número de nivel: 0-7 los jefes y 8-11 el
+castillo de Wily (`$CC` es solo el cursor de la elección, y en el castillo vale siempre 4). En los cuatro niveles del
+castillo, durante el recorrido, de 0-4 paradas a 0-1.
+
+Confirmado en la consola (24-12-2026): Mega Man 7, Crossover y Mortal Kombat 4 con la 1.3.0.74.
 
 - La ranura `$82` lleva además `u_copiar` (las UNIF pequeñas) y `m45_ayuda` (114), que solo corren al lanzar.
 
